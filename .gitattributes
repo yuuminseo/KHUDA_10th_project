@@ -1,0 +1,4 @@
+# 팀원 간 OS 차이로 인한 줄바꿈 충돌 방지
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
