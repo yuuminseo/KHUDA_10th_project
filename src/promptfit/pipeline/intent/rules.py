@@ -8,11 +8,12 @@ from ...contracts.pipeline import (
     EvidenceSource,
     IntentInput,
     IntentPrediction,
+    PromptMode,
     SlotPrediction,
     expression_slot,
 )
 from .. import catalog
-from ..analysis import clean_topic, find_task
+from ..analysis import FOLLOWUP, clean_topic, find_task
 from ..catalog import SlotSpec
 from ..expressions import find_expressions
 
@@ -21,7 +22,7 @@ GUESSED = 0.7  # 문장 구조나 원본 글의 말투로 짐작한 값
 UNSURE = 0.5  # 사용자가 확인하지 않았거나 서로 충돌하는 메모리
 
 # 문서 이름 앞의 말이 이런 단어뿐이면 주제로 보지 않는다. 예: "이번 과제 보고서"
-_NOT_TOPIC = set("이번 과제 숙제 연구 실험 주간 월간 사업 최종 중간 짧은 긴 새 새로운 좀 학교 회사 업무".split())
+_NOT_TOPIC = set("이 그 이번 과제 숙제 연구 실험 주간 월간 사업 최종 중간 짧은 긴 새 새로운 좀 학교 회사 업무".split())
 # 주제는 명사구이므로 이런 말이 나오면 그 뒤부터 본다. 예: "블로그에 올릴 제주도 여행" -> 제주도 여행
 _NOT_NOUN = re.compile(
     r"(?:는|은|쓴|때|에|께|한테|에게|까지|해서|하고|으로|바탕|(?<!역)할|쓸|낼|릴|드릴|\S{2}로|대상)$"
@@ -30,13 +31,16 @@ _NOT_NOUN = re.compile(
 
 class RuleJudge:
     def predict(self, intent_input: IntentInput) -> IntentPrediction:
-        task_type, confidence = find_task(intent_input.instruction, intent_input.has_document)
+        task_type, confidence = find_task(
+            intent_input.instruction, intent_input.has_document, intent_input.mode
+        )
         return IntentPrediction(
             task_type=task_type,
             task_confidence=confidence,
             slots=(
                 *(_expression_meaning(e, intent_input) for e in intent_input.expressions),
                 *(_slot_value(spec, intent_input) for spec in catalog.tasks()[task_type].slots),
+                *(_fact(slot, intent_input) for slot in _facts(task_type, intent_input)),
             ),
         )
 
@@ -47,17 +51,49 @@ def _expression_meaning(expression: str, intent_input: IntentInput) -> SlotPredi
     return _from_memory(slot, memories) or _unknown(slot)
 
 
+def _facts(task_type: str, intent_input: IntentInput) -> list[str]:
+    """날짜, 장소처럼 조건 목록에는 없고 새 글을 쓸 때만 묻는 것."""
+    if task_type != catalog.WRITING:
+        return []
+    plan = catalog.interview()
+    names = catalog.tasks()[task_type].slot_names
+    situation = plan.situation(intent_input.instruction, intent_input.document_type)
+    asks = [*(situation.asks if situation else ()), *plan.kind(intent_input.document_type).asks]
+    return [slot for slot in dict.fromkeys(asks) if slot not in names]
+
+
+def _fact(slot: str, intent_input: IntentInput) -> SlotPrediction:
+    memories = [m for m in intent_input.relevant_memory if m.item.slot == slot]
+    return _reuse(slot, memories, intent_input) or _unknown(slot)
+
+
+def _reuse(
+    slot: str, memories: list[RetrievedMemory], intent_input: IntentInput
+) -> SlotPrediction | None:
+    """이어 쓰는 요청이 아니면, 앞 글에서 정한 값을 그대로 쓰지 않고 후보로만 보여준다."""
+    prediction = _from_memory(slot, memories)
+    writes_anew = intent_input.mode is PromptMode.GENERATE and not FOLLOWUP.search(
+        intent_input.instruction
+    )
+    if prediction is None or not writes_anew:
+        return prediction
+    return prediction.model_copy(update={"confidence": min(prediction.confidence, UNSURE)})
+
+
 def _slot_value(spec: SlotSpec, intent_input: IntentInput) -> SlotPrediction:
     slot = spec.name
     # 현재 요청에서 명시한 조건이 메모리보다 항상 우선한다.
     if value := intent_input.explicit_slots.get(slot):
         return _predict(slot, value, EXPLICIT, Evidence(source=EvidenceSource.REQUEST, text=value))
-    if slot == "주제" and (topic := _guess_topic(intent_input)):
+    asks_topic = catalog.TOPIC in catalog.interview().kind(intent_input.document_type).asks
+    if slot == catalog.TOPIC and asks_topic and (topic := _guess_topic(intent_input)):
         return _predict(slot, topic, GUESSED, Evidence(source=EvidenceSource.REQUEST, text=topic))
     memories = [
         m for m in intent_input.relevant_memory if m.item.slot == slot and not m.item.expression
     ]
-    if prediction := _from_memory(slot, memories):
+    if slot in (catalog.TOPIC, catalog.DETAILS) and not FOLLOWUP.search(intent_input.instruction):
+        memories = []  # 같은 대화라도 새 글에 앞 글의 내용을 넣지 않는다.
+    if prediction := _reuse(slot, memories, intent_input):
         return prediction
     if slot == "말투" and spec.from_document and (tone := intent_input.document_tone):
         return _predict(slot, tone, GUESSED, Evidence(source=EvidenceSource.DOCUMENT, text=tone))

@@ -4,6 +4,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from ..contracts.pipeline import PromptMode
 from . import catalog
 from .expressions import find_expressions
 
@@ -27,6 +28,10 @@ _ROUTINE = re.compile(
     r"|(?:해|하)?\s?(?:줘|주세요|줄래|주실|주시|주라)\S*"
 )
 _FILLERS = set("조금 이거 이것 이걸 거라 거야 건데 글을 문서 문서를 문장 문장을 보고서 보고서를 메일 메일을 다시 한번 그냥 혹시 있어 전체 전체적으로 전반적으로 그리고 제발".split())
+# 앞에서 쓴 글을 이어 가는 요청. 같은 대화에서 정한 주제와 내용을 다시 쓴다.
+FOLLOWUP = re.compile(r"다시|이어서|이어\s?써|마저|계속|아까|방금")
+_DETAILS = 6  # 조건으로 처리하고 남은 말이 이만큼 있으면 글에 넣을 내용을 적은 것으로 본다.
+_TOPIC_HINT = 4
 _REWRITE = re.compile(r"(?:다시|고쳐)\s*써")
 
 _TONES = {
@@ -44,25 +49,68 @@ class Analysis:
     document_tone: str | None
     explicit_slots: dict[str, str]
     expressions: tuple[str, ...]
+    interview: dict[str, catalog.QuestionSpec]  # 새 글을 쓸 때 물을 조건과 질문
 
 
-def analyze(instruction: str, document: str | None = None) -> Analysis:
-    task_type, task_confidence = find_task(instruction, document is not None)
+def analyze(
+    instruction: str, document: str | None = None, mode: PromptMode | None = None
+) -> Analysis:
+    task_type, task_confidence = find_task(instruction, document is not None, mode)
     document_type = find_document_type(instruction) or (
         find_document_type(_title(document)) if document else None
     )
+    explicit = _find_conditions(instruction, task_type)
+    expressions = tuple(dict.fromkeys(f.expression for f in find_expressions(instruction)))
     return Analysis(
         task_type=task_type,
         task_confidence=task_confidence,
         document_type=document_type,
         document_tone=_find_tone(document) if document else None,
-        explicit_slots=_find_conditions(instruction, task_type),
-        expressions=tuple(dict.fromkeys(f.expression for f in find_expressions(instruction))),
+        explicit_slots=explicit,
+        expressions=expressions,
+        interview=_plan_interview(instruction, document_type, explicit, expressions, document)
+        if task_type == catalog.WRITING
+        else {},
     )
 
 
-def find_task(instruction: str, has_document: bool) -> tuple[str, float]:
+def _plan_interview(
+    instruction: str,
+    document_type: str | None,
+    explicit: dict[str, str],
+    expressions: tuple[str, ...],
+    document: str | None,
+) -> dict[str, catalog.QuestionSpec]:
+    """글 종류와 상황에 맞는 질문을 고르고, 지시에 이미 적은 것은 뺀다."""
+    plan = catalog.interview()
+    kind = plan.kind(document_type)
+    if FOLLOWUP.search(instruction):  # 앞 글의 조건을 이어 쓰므로 무엇에 대한 글인지만 확인한다.
+        topic = catalog.TOPIC
+        return {topic: plan.question(topic, kind)} if topic in kind.asks else {}
+    situation = plan.situation(instruction, document_type)
+    settled = set(explicit)
+    words = len(leftover(instruction, catalog.WRITING, catalog.ambiguous_expressions()).split())
+    if situation or document is not None or words >= _DETAILS:
+        settled.add(catalog.DETAILS)
+    if situation or words >= _TOPIC_HINT:
+        settled.add(catalog.TOPIC)
+    if expressions or "말투" in explicit:
+        settled.add(catalog.MOOD)
+    asks = dict.fromkeys([*(situation.asks if situation else ()), *kind.asks])
+    questions = {slot: plan.question(slot, kind) for slot in asks if slot not in settled}
+    return {
+        slot: q for slot, q in questions.items() if not (q.already and q.already.search(instruction))
+    }
+
+
+def find_task(
+    instruction: str, has_document: bool, mode: PromptMode | None = None
+) -> tuple[str, float]:
     """작업 유형과 신뢰도(분명하면 1, 아니면 0.5). 원본 글이 있으면 그 글을 고치는 요청으로 본다."""
+    if mode is PromptMode.GENERATE:
+        return catalog.WRITING, 1.0
+    if mode is PromptMode.REVISE:
+        return _find_editing(instruction) or (catalog.PROOFREADING, 0.5)
     writes = bool(catalog.tasks()[catalog.WRITING].pattern.search(instruction))
     if has_document:
         if writes and _is_new_text(instruction):
@@ -73,6 +121,19 @@ def find_task(instruction: str, has_document: bool) -> tuple[str, float]:
     if editing := _find_editing(instruction):
         return editing
     return catalog.WRITING, 1.0 if find_document_type(instruction) else 0.5
+
+
+def fits_other_mode(instruction: str, mode: PromptMode | None) -> bool:
+    """고른 기능과 지시가 어긋나는지. 예: "글 생성"을 고르고 "이 글 다듬어 줘"라고 쓴 것."""
+    writes = bool(catalog.tasks()[catalog.WRITING].pattern.search(instruction))
+    if mode is PromptMode.GENERATE:
+        return not writes and (_find_editing(instruction) or ("", 0))[1] == 1
+    return mode is PromptMode.REVISE and writes and _is_new_text(instruction)
+
+
+def uses_material(instruction: str) -> bool:
+    """앞에 붙인 글을 자료로 삼아 새 글을 쓰라는 요청인지."""
+    return bool(_AS_REFERENCE.search(instruction))
 
 
 def mentions_task(instruction: str) -> bool:

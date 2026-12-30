@@ -5,8 +5,8 @@
 
 import re
 
-from ..contracts.pipeline import PromptRequest
-from .analysis import is_plain_writing, mentions_task
+from ..contracts.pipeline import PromptMode, PromptRequest
+from .analysis import is_plain_writing, mentions_task, uses_material
 from .expressions import find_expressions
 
 _MAX_INSTRUCTION = 300
@@ -39,6 +39,8 @@ def split_request(request: PromptRequest) -> PromptRequest:
     if request.document is not None:
         return request
     document, instruction = split_prompt(request.instruction)
+    if request.mode is PromptMode.GENERATE and not (document and uses_material(instruction)):
+        return request  # 새 글에 넣을 내용을 길게 적은 것이지 고칠 글이 아니다.
     return request.model_copy(update={"document": document, "instruction": instruction})
 
 

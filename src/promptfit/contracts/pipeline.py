@@ -24,6 +24,11 @@ class TargetModel(StrEnum):
     GEMINI = "gemini"
 
 
+class PromptMode(StrEnum):
+    GENERATE = "generate"  # 지시문만으로 새 글을 쓴다. 원본 글은 자료로만 쓴다.
+    REVISE = "revise"  # 원본 글을 고친다.
+
+
 class PromptRequest(Contract):
     """파이프라인 입력."""
 
@@ -34,6 +39,9 @@ class PromptRequest(Contract):
     )
     target_model: TargetModel
     document: NonEmptyStr | None = Field(default=None, description="고치거나 참고할 원본 글")
+    mode: PromptMode | None = Field(
+        default=None, description="사용자가 고른 기능. None이면 지시문을 보고 정한다."
+    )
     conversation_id: NonEmptyStr | None = None
     use_memory: bool = Field(
         default=True, description="False면 메모리를 검색하거나 저장하지 않는다. 평가의 비교 방식에도 쓴다."
@@ -46,6 +54,7 @@ class PromptRequest(Contract):
 class IntentInput(Contract):
     instruction: NonEmptyStr
     has_document: bool = Field(default=False, description="고치거나 참고할 원본 글이 있는지")
+    mode: PromptMode | None = Field(default=None, description="사용자가 고른 기능")
     document_type: NonEmptyStr | None = None
     document_tone: NonEmptyStr | None = None
     explicit_slots: dict[NonEmptyStr, NonEmptyStr] = Field(
@@ -128,13 +137,15 @@ class SlotDecision(Contract):
 
 
 class Question(Contract):
-    """한 번에 하나만 묻는 질문."""
+    """조건 하나를 묻는 질문."""
 
     slot: NonEmptyStr
     text: NonEmptyStr
     options: tuple[NonEmptyStr, ...] = Field(
         default=(), description="비어 있으면 주제처럼 직접 입력받는 질문"
     )
+    example: NonEmptyStr | None = Field(default=None, description="입력칸에 보여줄 답변 예시")
+    multiline: bool = Field(default=False, description="여러 줄로 적는 질문인지")
     expression: NonEmptyStr | None = Field(
         default=None, description="뜻을 묻는 모호한 표현. 답변을 사용자 습관으로 저장할 때 쓴다."
     )
@@ -175,12 +186,19 @@ class NeedsAnswer(_ResultBase):
 
     status: Literal["needs_answer"] = "needs_answer"
     question: Question
+    more_questions: tuple[Question, ...] = Field(
+        default=(), description="새 글을 쓸 때 이어서 물을 질문. 건너뛰어도 된다."
+    )
+
+    @property
+    def questions(self) -> tuple[Question, ...]:
+        return (self.question, *self.more_questions)
 
     @model_validator(mode="after")
     def _question_matches_decisions(self) -> Self:
         asked = [d.slot for d in self.decisions if d.action is Action.ASK]
-        if asked != [self.question.slot]:
-            raise ValueError("ask인 슬롯은 질문한 슬롯 하나여야 합니다")
+        if sorted(asked) != sorted(q.slot for q in self.questions):
+            raise ValueError("ask인 슬롯과 질문한 슬롯이 같아야 합니다")
         return self
 
 
@@ -212,4 +230,6 @@ class Pipeline(Protocol):
 
     def run(self, request: PromptRequest) -> PipelineResult: ...
 
-    def resume(self, pending: NeedsAnswer, answer: Answer) -> PipelineResult: ...
+    def resume(self, pending: NeedsAnswer, *answers: Answer) -> PipelineResult:
+        """답하지 않은 질문은 기본값이나 빈칸으로 둔다."""
+        ...

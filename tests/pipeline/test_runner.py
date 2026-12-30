@@ -48,16 +48,17 @@ def test_complete_instruction_needs_no_question(pipeline):
     assert (decisions["주제"].action, decisions["주제"].value) == (Action.CONFIRM, "기후 변화")
     assert decisions["말투"].evidence[0].source is EvidenceSource.DEFAULT
     assert "- 분량을 다음에 맞춥니다: A4 2장" in result.prompt
-    assert result.unresolved_slots == ("핵심 내용",)
+    assert result.unresolved_slots == ()
 
 
 def test_use_case_1_asks_meaning_once_then_remembers(pipeline):
     pending = pipeline.run(request("목차 깔끔하게 작성"))
     assert isinstance(pending, NeedsAnswer)
-    assert pending.question.expression == "깔끔하게"
-    assert "군더더기 없이" in pending.question.options
+    question = next(q for q in pending.questions if q.expression)
+    assert question.expression == "깔끔하게"
+    assert "군더더기 없이" in question.options
 
-    done = answer(pipeline, pending, "군더더기 없이")
+    done = pipeline.resume(pending, Answer(slot=question.slot, value="군더더기 없이"))
     assert "- 중복되는 말과 불필요한 수식어를 덜어 냅니다." in done.prompt
     assert done.revised_instruction == "목차 군더더기 없이 작성"
     assert done.request.instruction == "목차 깔끔하게 작성"
@@ -69,11 +70,19 @@ def test_use_case_1_asks_meaning_once_then_remembers(pipeline):
     assert (meaning.action, meaning.value) == (Action.INFER, "군더더기 없이")
 
 
-def test_only_first_of_several_gaps_is_asked(pipeline):
+def test_every_vague_word_is_asked_once_when_writing(pipeline):
     pending = pipeline.run(request("깔끔하고 깔끔하게, 자세히 보고서 써줘"))
-    assert pending.question.expression == "깔끔하게"
-    assert {"표현:자세하게", "주제", "타겟", "분량"} <= set(pending.unresolved_slots)
-    assert answer(pipeline, pending, "문장을 짧게").status == "completed"
+    slots = [q.slot for q in pending.questions]
+    assert slots == ["주제", "타겟", "핵심 내용", "표현:깔끔하게", "표현:자세하게", "분량"]
+    done = pipeline.resume(pending, Answer(slot="표현:깔끔하게", value="문장을 짧게"))
+    assert done.status == "completed"
+    assert "표현:자세하게" in done.unresolved_slots
+
+
+def test_only_one_question_when_revising(pipeline):
+    pending = pipeline.run(request("깔끔하고 자세하게 고쳐줘", document=DOCUMENT))
+    assert [q.slot for q in pending.questions] == ["표현:깔끔하게"]
+    assert "표현:자세하게" in pending.unresolved_slots
 
 
 def test_missing_topic_is_open_question(pipeline):
@@ -182,7 +191,7 @@ def test_other_kinds_of_task_are_flagged(pipeline):
 def test_answer_must_match_question(pipeline):
     pending = pipeline.run(request("보고서 써줘"))
     with pytest.raises(ValueError):
-        pipeline.resume(pending, Answer(slot="분량", value="A4 1장"))
+        pipeline.resume(pending, Answer(slot="장소", value="학생회관"))
 
 
 def test_faster_than_one_second(pipeline):

@@ -14,48 +14,46 @@ from ..contracts.pipeline import (
     expression_slot,
 )
 from . import catalog
-from .catalog import Impact, SlotSpec
+from .catalog import Impact, QuestionSpec, SlotSpec
 
 CONFIRM_FROM = 0.9  # 이 이상이고 요청이나 원본 글에 근거가 있으면 확정
 INFER_FROM = 0.6  # 이 이상이면 추론한 값을 사용
+
+
+MAX_QUESTIONS = 7  # 새 글을 쓸 때. 고치는 작업에서는 하나만 묻는다.
+_STYLE = (catalog.MOOD, catalog.LENGTH)  # 내용을 먼저 묻고 마지막에 묻는 조건
 
 
 @dataclass(frozen=True)
 class DecisionResult:
     decisions: tuple[SlotDecision, ...]
     unresolved_slots: tuple[str, ...]
-    question: Question | None
+    questions: tuple[Question, ...]
 
 
 def decide(
     prediction: IntentPrediction,
     document_type: str | None,
     expressions: tuple[str, ...],
+    interview: dict[str, QuestionSpec],
+    has_document: bool,
 ) -> DecisionResult:
-    """질문은 최대 하나만 고른다. 모호한 표현의 뜻이 먼저이고, 그다음은 조건 목록의 순서를 따른다."""
+    """값을 쓸 조건과 물을 조건을 나눈다. 질문은 묻는 순서대로 담는다."""
     specs = {spec.name: spec for spec in catalog.tasks()[prediction.task_type].slots}
-    expression_of = {expression_slot(e): e for e in expressions}
+    unknown = {slot.slot: slot for slot in prediction.slots if not _is_known(slot)}
+    vague = [slot for e in expressions if (slot := expression_slot(e)) in unknown]
+    if prediction.task_type == catalog.WRITING:
+        asked = _interview_order([s for s in interview if s in unknown], vague, interview)
+    else:
+        high = [s for s in unknown if s in specs and specs[s].impact is Impact.HIGH]
+        asked = [*vague, *high][:1]
+
     decisions: list[SlotDecision] = []
     unresolved: list[str] = []
-    question: Question | None = None
-
-    askable = [
-        slot.slot
-        for slot in prediction.slots
-        if not _is_known(slot)
-        and (slot.slot not in specs or specs[slot.slot].impact is Impact.HIGH)
-    ]
-    askable.sort(key=lambda slot: slot not in expression_of)
-    to_ask = askable[0] if askable else None
-
     for slot in prediction.slots:
         if _is_known(slot):
             decisions.append(_accept(slot))
-            continue
-
-        spec = specs.get(slot.slot)
-        if slot.slot == to_ask:
-            question = _question(slot, spec, expression_of.get(slot.slot))
+        elif slot.slot in asked:
             decisions.append(
                 SlotDecision(
                     slot=slot.slot,
@@ -64,21 +62,43 @@ def decide(
                     reason="근거 부족, 오판 영향 높음",
                 )
             )
-        elif spec is not None and (default := spec.default_for(document_type)):
-            decisions.append(
-                SlotDecision(
-                    slot=slot.slot,
-                    action=Action.INFER,
-                    value=default,
-                    confidence=slot.confidence,
-                    evidence=(Evidence(source=EvidenceSource.DEFAULT),),
-                    reason="안전한 기본값",
-                )
-            )
-        elif spec is None or spec.required:
+        elif default := default_decision(slot.slot, prediction.task_type, document_type):
+            decisions.append(default)
+        elif slot.slot in vague or (slot.slot in specs and specs[slot.slot].required):
             unresolved.append(slot.slot)
 
-    return DecisionResult(tuple(decisions), tuple(unresolved), question)
+    expression_of = {expression_slot(e): e for e in expressions}
+    questions = tuple(
+        _question(unknown[s], expression_of.get(s), interview.get(s), specs.get(s), has_document)
+        for s in asked
+    )
+    return DecisionResult(tuple(decisions), tuple(unresolved), questions)
+
+
+def _interview_order(
+    slots: list[str], vague: list[str], interview: dict[str, QuestionSpec]
+) -> list[str]:
+    """내용, 모호한 표현, 분위기와 분량의 순서. 꼭 물을 것이 없으면 아무것도 묻지 않는다."""
+    if not vague and not any(interview[slot].required for slot in slots):
+        return []
+    style = [slot for slot in slots if slot in _STYLE]
+    facts = [slot for slot in slots if slot not in _STYLE]
+    room = max(MAX_QUESTIONS - len(vague) - len(style), 0)
+    return [*facts[:room], *vague, *style][:MAX_QUESTIONS]
+
+
+def default_decision(slot: str, task_type: str, document_type: str | None) -> SlotDecision | None:
+    spec = next((s for s in catalog.tasks()[task_type].slots if s.name == slot), None)
+    if spec is None or not (default := spec.default_for(document_type)):
+        return None
+    return SlotDecision(
+        slot=slot,
+        action=Action.INFER,
+        value=default,
+        confidence=0,
+        evidence=(Evidence(source=EvidenceSource.DEFAULT),),
+        reason="안전한 기본값",
+    )
 
 
 def drop_conflicts(
@@ -119,16 +139,35 @@ def _accept(slot: SlotPrediction) -> SlotDecision:
     )
 
 
-def _question(slot: SlotPrediction, spec: SlotSpec | None, expression: str | None) -> Question:
+def _question(
+    slot: SlotPrediction,
+    expression: str | None,
+    interview: QuestionSpec | None,
+    spec: SlotSpec | None,
+    has_document: bool,
+) -> Question:
+    example, multiline = None, False
     if expression is not None:
         known = catalog.ambiguous_expressions().get(expression)
         options = known.meanings if known else ()
+        if not has_document:
+            options = tuple(o for o in options if "원문" not in o)
         text = f'"{expression}"의 뜻을 {"골라" if options else "구체적으로 적어"} 주세요.'
+    elif interview is not None:
+        text, options = interview.text, interview.options
+        example, multiline = interview.example, interview.multiline
     elif spec is not None and spec.question is not None:
         text, options = spec.question, spec.options
     else:
         raise ValueError(f"조건 목록에 없는 슬롯입니다: {slot.slot}")
     # 확실하지 않은 메모리 값은 확정하지 않고 첫 번째 후보로만 보여준다.
-    if slot.value is not None and options:
+    if slot.value is not None and (options or interview is not None):
         options = (slot.value, *(o for o in options if o != slot.value))
-    return Question(slot=slot.slot, text=text, options=options, expression=expression)
+    return Question(
+        slot=slot.slot,
+        text=text,
+        options=options,
+        example=example,
+        multiline=multiline,
+        expression=expression,
+    )

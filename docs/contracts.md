@@ -18,15 +18,23 @@
 ```python
 result = pipeline.run(request)
 if result.status == "needs_answer":
-    result = pipeline.resume(result, Answer(slot=result.question.slot, value="문장 표현 개선"))
+    answers = [Answer(slot=q.slot, value=ask_user(q)) for q in result.questions]
+    result = pipeline.resume(result, *answers)
 ```
+
+## 답변 검사
+
+`contracts/answer.py`의 `AnswerCheckRequest`(원본, 답변, 작업 유형, 조건)를 `check_answer`에 넣으면 `AnswerCheck`가 나옵니다. `findings`는 규칙으로 찾은 문제이고, `sentences`는 LLM이 하나씩 확인할 문장입니다.
 
 ## 정해 둔 규칙
 
+- `mode`는 사용자가 고른 기능입니다. `generate`(글 생성)면 항상 새 글을 쓰고, `revise`(원문 수정)면 항상 고칩니다. `None`이면 지시문을 보고 정합니다.
 - 원본 문서와 지시문은 `instruction` 하나에 함께 넣어도 되고, 화면에서 따로 받았다면 `document`에 나눠 넣어도 됩니다. 함께 넣으면 파이프라인이 나누며, 나눈 결과는 `result.request`에 있습니다.
-- 질문은 한 번에 하나만 합니다. 값을 모르지만 묻지 않는 조건은 `unresolved_slots`에 넣고 화면에 빈칸으로 표시합니다.
-- 선택지가 없는 질문(`options`가 빈 값)은 주제처럼 직접 입력받는 질문입니다.
-- 슬롯 이름은 `resources/slots/`의 조건 이름입니다. 모호한 표현의 뜻은 표현마다 `표현:깔끔하게` 같은 슬롯 하나로 다룹니다.
+- 원문을 고칠 때는 질문을 하나만 합니다. 새 글을 쓸 때는 `question`에 이어 `more_questions`에 최대 6개를 더 담습니다. 둘을 이은 것이 `questions`입니다.
+- 어떤 질문이든 답하지 않아도 됩니다. `resume`에 넣지 않은 질문은 기본값을 쓰거나 `unresolved_slots`에 넣습니다.
+- 값을 모르지만 묻지 않는 조건은 `unresolved_slots`에 넣고 화면에 빈칸으로 표시합니다.
+- 선택지가 없는 질문(`options`가 빈 값)은 주제처럼 직접 입력받는 질문입니다. `example`은 입력칸에 보여줄 예시이고, `multiline`이면 여러 줄로 받습니다.
+- 슬롯 이름은 `resources/slots/`의 조건 이름과 `resources/interview.json`의 질문 이름(날짜, 장소 등)입니다. 모호한 표현의 뜻은 표현마다 `표현:깔끔하게` 같은 슬롯 하나로 다룹니다.
 - 메모리나 기본값만 근거인 값은 `infer`입니다. `confirm`에는 요청, 원본 글, 사용자 답변 중 하나의 근거가 필요합니다.
 - 모든 `confirm`과 `infer`에는 근거(`evidence`)를 남깁니다. 메모리가 근거면 `memory_id`로 원문을 찾을 수 있습니다.
 - 사용자가 확인하지 않은 메모리(`user_confirmed=False`)는 후보로만 취급합니다.

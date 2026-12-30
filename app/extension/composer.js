@@ -1,8 +1,20 @@
-// AI 사이트의 입력창을 찾아 읽고 쓴다. 사이트 화면이 바뀌면 SITES의 선택자만 고친다.
+// AI 사이트의 입력창을 찾아 읽고 쓰고, 답변을 읽는다. 사이트 화면이 바뀌면 SITES의 선택자만 고친다.
 const SITES = {
-  "claude.ai": { target: "claude", selector: '[data-testid="chat-input"], div.ProseMirror[contenteditable="true"]' },
-  "chatgpt.com": { target: "gpt", selector: "#prompt-textarea, #mobile-composer-prompt" },
-  "gemini.google.com": { target: "gemini", selector: 'rich-textarea [contenteditable="true"]' },
+  "claude.ai": {
+    target: "claude",
+    selector: '[data-testid="chat-input"], div.ProseMirror[contenteditable="true"]',
+    answer: ".font-claude-response, .font-claude-message",
+  },
+  "chatgpt.com": {
+    target: "gpt",
+    selector: "#prompt-textarea, #mobile-composer-prompt",
+    answer: '[data-message-author-role="assistant"]',
+  },
+  "gemini.google.com": {
+    target: "gemini",
+    selector: 'rich-textarea [contenteditable="true"]',
+    answer: "message-content",
+  },
 };
 
 const composer = {
@@ -29,6 +41,12 @@ const composer = {
     const lines = blocks.map((p) => p.innerText.replace(/\n$/, ""));
     const hasBlankLine = lines.some((line, i) => !line.trim() && i < lines.length - 1);
     return lines.join(hasBlankLine ? "\n" : "\n\n").trim();
+  },
+
+  // 마지막 답변. 찾지 못하면 빈 글을 돌려주고, 사용자가 직접 붙여넣는다.
+  readAnswer() {
+    const answers = [...document.querySelectorAll(SITES[location.hostname].answer)];
+    return answers.at(-1)?.innerText.trim() ?? "";
   },
 
   // 성공하면 true. 넣은 뒤 다시 읽어, 글이 빠졌으면 다른 방법을 쓴다.

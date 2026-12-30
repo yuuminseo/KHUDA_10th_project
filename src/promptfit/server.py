@@ -11,14 +11,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from pydantic import BaseModel, ValidationError
 
-from .contracts.pipeline import Answer, NeedsAnswer, PipelineResult, PromptRequest
+from .contracts.answer import AnswerCheckRequest, SentenceCheck, SentenceCheckRequest
+from .contracts.pipeline import Answer, NeedsAnswer, PromptRequest
 from .memory.in_memory import InMemoryStore
+from .pipeline.answer_check import check_answer, closest
+from .pipeline.judge import JudgeUnavailable, OllamaJudge
 from .pipeline.refine import DEFAULT_MODEL, OllamaRefiner, RefineInput, RefinerUnavailable
 from .pipeline.runner import PromptPipeline
+from .pipeline.splitting import split_prompt
 
 HOST = "127.0.0.1"
 PORT = 8765
 MAX_BODY = 2_000_000
+PATHS = ("/split", "/run", "/resume", "/check", "/check/sentence")
 # 크롬은 확장 프로그램의 요청이 30초를 넘으면 끊는다. 그 전에 사전만으로 만든 결과를 돌려준다.
 LLM_TIMEOUT = 25
 
@@ -28,9 +33,20 @@ class RunBody(BaseModel):
     use_llm: bool = True
 
 
+class SplitBody(BaseModel):
+    text: str
+
+
+class SplitText(BaseModel):
+    """한 덩어리로 쓴 글을 원본 문서 칸과 지시문 칸에 나눠 담을 때 쓴다."""
+
+    document: str | None
+    instruction: str
+
+
 class ResumeBody(BaseModel):
     pending: NeedsAnswer
-    answer: Answer
+    answers: tuple[Answer, ...] = ()
     use_llm: bool = True
 
 
@@ -42,15 +58,29 @@ class PromptServer(ThreadingHTTPServer):
         super().__init__((HOST, port), Handler)
         memory = InMemoryStore()  # 두 파이프라인이 같은 메모리를 쓴다.
         self.refiner = OllamaRefiner(model, timeout=LLM_TIMEOUT)
+        self.judge = OllamaJudge(model, timeout=LLM_TIMEOUT)
         self._with_llm = PromptPipeline(memory, refiner=self.refiner)
         self._without_llm = PromptPipeline(memory)
 
-    def handle_body(self, path: str, body: bytes) -> PipelineResult:
+    def handle_body(self, path: str, body: bytes) -> BaseModel:
+        if path == "/check":
+            return check_answer(AnswerCheckRequest.model_validate_json(body))
+        if path == "/check/sentence":
+            # 문장마다 몇 초씩 걸리므로 화면이 한 문장씩 부르며 진행 상황을 보여준다.
+            check = SentenceCheckRequest.model_validate_json(body)
+            supported = self.judge.supports(check.document, check.sentence)
+            return SentenceCheck(
+                supported=supported,
+                closest=None if supported else closest(check.document, check.sentence),
+            )
+        if path == "/split":
+            document, instruction = split_prompt(SplitBody.model_validate_json(body).text)
+            return SplitText(document=document, instruction=instruction)
         if path == "/run":
             run = RunBody.model_validate_json(body)
             return self._pipeline(run.use_llm).run(run.request)
         resume = ResumeBody.model_validate_json(body)
-        return self._pipeline(resume.use_llm).resume(resume.pending, resume.answer)
+        return self._pipeline(resume.use_llm).resume(resume.pending, *resume.answers)
 
     def _pipeline(self, use_llm: bool) -> PromptPipeline:
         return self._with_llm if use_llm else self._without_llm
@@ -68,21 +98,33 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         origin = self.headers.get("Origin", "")
+        length = self.headers.get("Content-Length", "")
+        body = self._read_body(int(length)) if length.isdecimal() else None
         if not self._is_local() or not origin.startswith("chrome-extension://"):
             return self._reply(403, {"error": "PromptFit 확장 프로그램에서만 쓸 수 있습니다."})
-        if self.path not in ("/run", "/resume"):
+        if self.path not in PATHS:
             return self._reply(404, {"error": "없는 주소입니다."})
-        length = self.headers.get("Content-Length", "")
-        if not length.isdecimal() or int(length) > MAX_BODY:
+        if body is None:
             return self._reply(413, {"error": "글이 너무 깁니다."})
         try:
-            result = self.server.handle_body(self.path, self.rfile.read(int(length)))
+            result = self.server.handle_body(self.path, body)
         except (ValidationError, ValueError):
             return self._reply(400, {"error": "입력을 읽을 수 없습니다. 글을 확인해 주세요."})
+        except JudgeUnavailable:
+            return self._reply(503, {"error": "로컬 LLM이 답하지 않았습니다. Ollama가 켜져 있는지 확인하고 다시 검사해 주세요."})
         except Exception as error:  # 화면이 멈추지 않게 알리고, 원인은 터미널에 남긴다.
             self.log_error("처리 실패: %r", error)
             return self._reply(500, {"error": "처리 중 문제가 생겼습니다. 서버 터미널을 확인해 주세요."})
         self._reply(200, result.model_dump(mode="json"))
+
+    def _read_body(self, length: int) -> bytes | None:
+        """너무 길면 버리고 None. 읽지 않고 답하면 연결이 끊겨 거절한 이유가 전달되지 않는다."""
+        if length <= MAX_BODY:
+            return self.rfile.read(length)
+        left = min(length, 10 * MAX_BODY)
+        while left > 0 and (chunk := self.rfile.read(min(left, 65536))):
+            left -= len(chunk)
+        return None
 
     def _is_local(self) -> bool:
         """다른 도메인을 127.0.0.1로 연결해 들어오는 요청을 막는다."""

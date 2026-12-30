@@ -8,37 +8,53 @@ const SOURCES = {
 };
 
 const STYLE = `
-:host { all: initial; }
+:host { all: initial; --accent: #1f5fbf; --accent-dark: #194f9f; --accent-soft: #eaf0f8; }
+:host([data-mode=revise]) { --accent: #1c6b4f; --accent-dark: #155540; --accent-soft: #e6f2ed; }
 * { box-sizing: border-box; font-family: "Pretendard", "Malgun Gothic", system-ui, sans-serif; }
 [hidden] { display: none !important; }
 button { cursor: pointer; font-size: 14px; border-radius: 8px; border: 1px solid #cbd2dc; background: #fff; color: #1d2733; padding: 9px 12px; }
 button:hover { background: #f1f4f8; }
 button:disabled { cursor: default; opacity: .55; }
-button.primary { background: #1f5fbf; border-color: #1f5fbf; color: #fff; font-weight: 600; }
-button.primary:hover:enabled { background: #194f9f; }
-:is(button, textarea, input):focus-visible { outline: 2px solid #1f5fbf; outline-offset: 2px; }
-.open { position: fixed; right: 20px; bottom: 110px; z-index: 2147483646; border-radius: 999px; padding: 10px 16px; box-shadow: 0 2px 10px #0003; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+button.primary:hover:enabled { background: var(--accent-dark); }
+:is(button, textarea, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.launch { position: fixed; right: 20px; bottom: 110px; z-index: 2147483646; display: flex; flex-direction: column; gap: 8px; }
+.launch button { border-radius: 999px; padding: 10px 16px; box-shadow: 0 2px 10px #0003; }
 .panel { position: fixed; right: 20px; top: 20px; bottom: 20px; width: min(400px, calc(100vw - 40px)); z-index: 2147483647; display: flex; flex-direction: column; background: #fff; color: #1d2733; border: 1px solid #d6dce5; border-radius: 12px; box-shadow: 0 8px 32px #0003; font-size: 14px; line-height: 1.5; }
-header { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid #e4e8ee; }
-h2 { margin: 0; font-size: 16px; }
+header { display: flex; align-items: center; gap: 8px; border-top: 4px solid var(--accent); border-radius: 12px 12px 0 0; padding: 12px 16px; border-bottom: 1px solid #e4e8ee; }
+h2 { margin: 0; font-size: 16px; flex: 1; }
 h3 { margin: 0; font-size: 14px; }
 main { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
 p { margin: 0; }
 .muted { color: #5a6675; font-size: 13px; }
 textarea, input[type=text] { width: 100%; font-size: 14px; line-height: 1.5; color: #1d2733; background: #fff; border: 1px solid #cbd2dc; border-radius: 8px; padding: 10px; }
 textarea { flex: 1 0 200px; resize: vertical; }
+textarea.half { flex-basis: 130px; }
+textarea.short { flex: 0 0 auto; }
+nav { display: flex; gap: 4px; padding: 8px 12px; border-bottom: 1px solid #e4e8ee; }
+nav button { flex: 1; border-color: transparent; padding: 6px 10px; }
+nav button[aria-pressed=true] { background: var(--accent-soft); font-weight: 600; }
 label { display: flex; gap: 8px; align-items: center; }
 .row { display: flex; gap: 8px; }
 .row > .primary, .row > input { flex: 1; }
 .actions { position: sticky; bottom: -16px; margin: 0 -16px -16px; padding: 12px 16px; background: #fff; border-top: 1px solid #e4e8ee; display: flex; flex-direction: column; gap: 8px; }
 .options { display: flex; flex-direction: column; gap: 8px; }
 .options button { text-align: left; }
+.options button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.question { font-size: 17px; }
+progress { width: 100%; height: 6px; accent-color: var(--accent); }
+.answered li { border: 0; padding: 0; }
+.answered button { width: 100%; display: flex; gap: 8px; text-align: left; border-color: transparent; padding: 6px 8px; font-size: 13px; }
+.answered b { flex: 0 0 90px; }
+.answered span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 ul { list-style: none; margin: 0; padding: 0; }
 li { padding: 7px 0; border-bottom: 1px solid #eef1f5; display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; }
 li b { font-weight: 600; }
 li span:last-child { grid-column: 1 / -1; }
-.tag { font-size: 12px; color: #40506a; background: #eaf0f8; border-radius: 4px; padding: 1px 6px; align-self: center; }
+.tag { font-size: 12px; color: #40506a; background: var(--accent-soft); border-radius: 4px; padding: 1px 6px; align-self: center; }
 .status:empty { display: none; }
+.findings { display: flex; flex-direction: column; gap: 8px; }
+.finding { border-left: 3px solid #c77700; background: #fff9ef; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
 .warn { color: #7a4300; background: #fff4e0; border-radius: 8px; padding: 10px; overflow-wrap: anywhere; }
 `;
 
@@ -60,37 +76,116 @@ for (const type of ["keydown", "keypress", "keyup", "paste", "copy", "cut"]) {
 }
 
 const main = el("main");
-const openButton = el("button", { className: "open", textContent: "✦ PromptFit", onclick: open });
+const TITLES = { generate: "글 생성", revise: "원문 수정" };
+const EXAMPLES = ["동아리 회의 일정 잡는 메일 써줘", "교수님께 과제 기한 연장 부탁하는 메일 써줘", "친구 결혼식 축사 써줘"];
+const title = el("h2");
+const other = el("button", { onclick: () => go(mode === "generate" ? "revise" : "generate") });
+const reviseTab = el("button", { textContent: "프롬프트 만들기", onclick: () => showRevise() });
+const checkTab = el("button", { textContent: "답변 검사", onclick: () => showCheckInput() });
+const tabs = el("nav", {}, reviseTab, checkTab);
+const launch = el(
+  "div",
+  { className: "launch" },
+  el("button", { textContent: "✦ 글 생성", onclick: () => open("generate") }),
+  el("button", { textContent: "✎ 원문 수정", onclick: () => open("revise") }),
+);
 const panel = el(
   "section",
   { className: "panel", hidden: true, ariaLabel: "PromptFit" },
-  el(
-    "header",
-    {},
-    el("h2", { textContent: "PromptFit" }),
-    el("button", { textContent: "닫기", onclick: close }),
-  ),
+  el("header", {}, title, other, el("button", { textContent: "닫기", onclick: close })),
+  tabs,
   main,
 );
 panel.addEventListener("keydown", (event) => event.key === "Escape" && close());
-root.append(openButton, panel);
+root.append(launch, panel);
 
-let text = "";
+let mode = "generate";
+let topic = ""; // 글 생성: 어떤 글을 쓸지
+let source = { document: "", instruction: "" }; // 원문 수정: 고칠 글과 지시문
+let answers = {}; // 질문에 답한 값
+let asked = ""; // 이 답을 받은 요청. 요청이 바뀌면 앞 글의 날짜나 장소가 섞이지 않게 답을 비운다.
+let taken = ""; // 입력창에서 마지막으로 가져온 글
 let useLlm = true;
 let job = 0; // 처리 중에 화면을 바꾸면 늦게 온 답을 버린다.
+let made = null; // 마지막으로 입력창에 넣은 프롬프트의 원본 문서와 조건. 답변을 검사할 때 쓴다.
+let check = { document: "", answer: "" };
 const newChat = crypto.randomUUID();
+const OFFLINE =
+  "PromptFit 서버가 꺼져 있습니다. 프로젝트 폴더의 터미널에서 uv run python -m promptfit.server 를 실행해 주세요.";
 
-function open() {
+/** 문단이 나뉘거나 긴 글이면 고칠 문서가 들어 있다고 본다. */
+const looksLikeDocument = (text) => /\n\s*\S/.test(text) || text.length > 200;
+
+/** 입력창에 새로 쓴 글. 이미 가져왔거나 우리가 넣은 프롬프트면 빈 글을 돌려준다. */
+function newText() {
+  const typed = composer.read();
+  const squeeze = (value) => value.replace(/\s+/g, "");
+  if (!typed || typed === taken || squeeze(typed) === squeeze(made?.prompt ?? "")) return "";
+  return typed;
+}
+
+function open(wanted = null) {
   panel.hidden = false;
-  openButton.hidden = true;
-  text = composer.read() || text;
-  showInput();
+  launch.hidden = true;
+  // 프롬프트를 넣은 뒤 새 답변이 나왔으면 바로 검사할 수 있게 연다.
+  const answer = composer.readAnswer();
+  if (wanted !== "generate" && made?.document && answer && answer !== made.previousAnswer) {
+    setMode("revise");
+    return showCheckInput();
+  }
+  const text = newText();
+  go(wanted ?? (text ? (looksLikeDocument(text) ? "revise" : "generate") : mode));
 }
 
 function close() {
   job += 1;
   panel.hidden = true;
-  openButton.hidden = false;
+  launch.hidden = false;
+}
+
+function setMode(value) {
+  mode = value;
+  host.dataset.mode = mode;
+  title.textContent = TITLES[mode];
+  other.textContent = `${TITLES[mode === "generate" ? "revise" : "generate"]}으로`;
+  tabs.hidden = mode === "generate";
+}
+
+/** 기능의 첫 화면을 열고, 입력창에 새로 쓴 글이 있으면 알맞은 칸에 담는다. */
+function go(value) {
+  setMode(value);
+  const text = newText();
+  if (mode === "revise") return text ? fillRevise(text) : showRevise();
+  if (text && !looksLikeDocument(text)) {
+    topic = text;
+    taken = text;
+  }
+  showGenerate();
+}
+
+async function fillRevise(text) {
+  const current = ++job;
+  const { result } = await send("/split", { text });
+  if (current !== job) return;
+  taken = text;
+  // 나누지 못했으면 긴 글은 문서로, 짧은 글은 지시문으로 본다.
+  if (result?.document) source = { document: result.document, instruction: result.instruction };
+  else if (looksLikeDocument(text)) source = { document: text, instruction: "" };
+  else source.instruction = text;
+  showRevise();
+}
+
+function selectTab(tab) {
+  for (const button of [reviseTab, checkTab]) button.ariaPressed = String(button === tab);
+}
+
+/** 서버에 보내고 { result }, { offline }, { error } 중 하나를 받는다. */
+async function send(path, body) {
+  try {
+    return (await chrome.runtime.sendMessage({ path, body })) ?? { error: "답을 받지 못했습니다. 다시 시도해 주세요." };
+  } catch {
+    return { error: "확장 프로그램과 연결이 끊겼습니다. 페이지를 새로고침해 주세요." };
+  }
 }
 
 function show(...children) {
@@ -98,45 +193,115 @@ function show(...children) {
   main.scrollTop = 0;
 }
 
-function showInput(warning = null) {
+const alertBox = (text) => text && el("p", { className: "warn", role: "alert", textContent: text });
+
+/** 처음 화면. 두 기능의 첫 화면은 따로 있다. */
+const showStart = (warning = null) => (mode === "generate" ? showGenerate(warning) : showRevise(warning));
+
+function run() {
+  const fields =
+    mode === "generate"
+      ? { instruction: topic.trim() }
+      : { instruction: source.instruction.trim(), document: source.document.trim() };
+  const wanted = JSON.stringify([mode, fields]);
+  if (wanted !== asked) answers = {};
+  asked = wanted;
+  request("/run", {
+    request: {
+      user_id: "local",
+      conversation_id: conversationId(),
+      target_model: composer.target,
+      mode,
+      ...fields,
+    },
+    use_llm: useLlm,
+  });
+}
+
+// --- 글 생성 ---
+
+function showGenerate(warning = null) {
   job += 1;
   const input = el("textarea", {
-    value: text,
-    ariaLabel: "원본 문서와 지시문",
-    placeholder: "원본 문서를 붙여넣고, 마지막 줄에 지시문을 써 주세요.\n\n예) 이 보고서 좀 깔끔하게 다듬어 줘",
+    className: "short",
+    rows: 4,
+    value: topic,
+    ariaLabel: "어떤 글을 쓸까요?",
+    placeholder: `예) ${EXAMPLES[0]}`,
     oninput: () => {
-      text = input.value;
-      start.disabled = !text.trim();
+      topic = input.value;
+      start.disabled = !topic.trim();
     },
   });
-  const llm = el("input", { type: "checkbox", checked: useLlm, onchange: () => (useLlm = llm.checked) });
+  const start = el("button", { className: "primary", textContent: "다음", disabled: !topic.trim(), onclick: run });
+  const pick = (example) => {
+    topic = input.value = example;
+    start.disabled = false;
+    input.focus();
+  };
+  show(
+    alertBox(warning),
+    el("h3", { className: "question", textContent: "어떤 글을 쓸까요?" }),
+    el("p", {
+      className: "muted",
+      textContent: "한 줄로 적어도 됩니다. 날짜, 분위기, 분량처럼 빠진 것은 다음 화면에서 하나씩 묻습니다.",
+    }),
+    input,
+    start,
+    el("p", { className: "muted", textContent: "예시로 시작하기" }),
+    el(
+      "div",
+      { className: "options" },
+      ...EXAMPLES.map((example) => el("button", { textContent: example, onclick: () => pick(example) })),
+    ),
+  );
+  input.focus();
+}
+
+// --- 원문 수정 ---
+
+function showRevise(warning = null) {
+  job += 1;
+  selectTab(reviseTab);
+  const ready = () => source.document.trim() && source.instruction.trim();
+  const box = (key, props) => {
+    const input = el("textarea", {
+      ...props,
+      value: source[key],
+      oninput: () => {
+        source[key] = input.value;
+        start.disabled = !ready();
+      },
+    });
+    return input;
+  };
   const start = el("button", {
     className: "primary",
     textContent: "프롬프트 만들기",
-    disabled: !text.trim(),
-    onclick: () =>
-      request("/run", {
-        request: {
-          user_id: "local",
-          conversation_id: conversationId(),
-          instruction: text,
-          target_model: composer.target,
-        },
-        use_llm: useLlm,
-      }),
+    disabled: !ready(),
+    onclick: run,
+  });
+  const llm = el("input", { type: "checkbox", checked: useLlm, onchange: () => (useLlm = llm.checked) });
+  const documentBox = box("document", {
+    ariaLabel: "원본 문서",
+    placeholder: "고칠 글을 붙여넣어 주세요. 문서가 첨부 파일로 바뀌었다면 여기에 직접 붙여넣으면 됩니다.",
+  });
+  const instructionBox = box("instruction", {
+    className: "short",
+    rows: 3,
+    ariaLabel: "지시문",
+    placeholder: "예) 이 보고서 좀 깔끔하게 다듬어 줘",
   });
   show(
-    warning && el("p", { className: "warn", role: "alert", textContent: warning }),
-    el("h3", { textContent: "원본 문서와 지시문" }),
-    el("p", {
-      className: "muted",
-      textContent: "입력창의 글을 가져왔습니다. 문서가 첨부 파일로 바뀌었다면 여기에 직접 붙여넣어 주세요.",
-    }),
-    input,
+    alertBox(warning),
+    el("h3", { textContent: "원본 문서" }),
+    documentBox,
+    el("h3", { textContent: "어떻게 고칠까요?" }),
+    instructionBox,
     el("label", {}, llm, "로컬 LLM으로 보충 (몇 초 더 걸림)"),
     start,
   );
-  input.focus();
+  (source.document ? instructionBox : documentBox).focus();
 }
 
 /** 새 대화는 주소에 대화 번호가 없으므로 이 페이지에서만 쓰는 번호를 붙인다. */
@@ -149,47 +314,106 @@ async function request(path, body) {
   const current = ++job;
   show(
     el("p", { role: "status", textContent: "프롬프트를 만드는 중입니다…" }),
-    el("div", { className: "row" }, el("button", { textContent: "취소", onclick: () => showInput() })),
+    el("div", { className: "row" }, el("button", { textContent: "취소", onclick: () => showStart() })),
   );
-  let reply;
-  try {
-    reply = await chrome.runtime.sendMessage({ path, body });
-  } catch {
-    reply = { error: "확장 프로그램과 연결이 끊겼습니다. 페이지를 새로고침해 주세요." };
-  }
+  const reply = await send(path, body);
   if (current !== job) return;
-  if (reply?.result?.status === "needs_answer") showQuestion(reply.result);
-  else if (reply?.result) showResult(reply.result);
-  else if (reply?.offline) {
-    showInput("PromptFit 서버가 꺼져 있습니다. 프로젝트 폴더의 터미널에서 uv run python -m promptfit.server 를 실행해 주세요.");
-  } else showInput(reply?.error ?? "답을 받지 못했습니다. 다시 시도해 주세요.");
+  if (reply.result?.status === "needs_answer") showQuestion(reply.result);
+  else if (reply.result) showResult(reply.result, body.pending);
+  else showStart(reply.offline ? OFFLINE : reply.error);
 }
 
-function showQuestion(pending) {
-  const { slot, text: question, options } = pending.question;
-  const answer = (value) =>
-    value.trim() && request("/resume", { pending, answer: { slot, value: value.trim() }, use_llm: useLlm });
-  const input = el("input", {
-    type: "text",
-    ariaLabel: "직접 입력",
-    placeholder: options.length ? "원하는 뜻이 없으면 직접 입력" : "직접 입력",
+// --- 질문 ---
+
+/** 한 화면에 하나씩 묻는다. 모두 건너뛸 수 있고, 앞의 답으로 돌아가 고칠 수 있다. */
+function showQuestion(pending, step = 0) {
+  job += 1;
+  const questions = [pending.question, ...pending.more_questions];
+  const { slot, text, options, example, multiline } = questions[step];
+  const last = step === questions.length - 1;
+  const finish = () => {
+    const given = questions.filter((q) => answers[q.slot]).map((q) => ({ slot: q.slot, value: answers[q.slot] }));
+    request("/resume", { pending, answers: given, use_llm: useLlm });
+  };
+  const move = () => (last ? finish() : showQuestion(pending, step + 1));
+  const answer = (value) => {
+    answers[slot] = value.trim();
+    move();
+  };
+  const current = answers[slot] ?? "";
+  const choices = el(
+    "div",
+    { className: "options" },
+    ...options.map((option) =>
+      el("button", { textContent: option, ariaPressed: String(option === current), onclick: () => answer(option) }),
+    ),
+  );
+  const input = el(multiline ? "textarea" : "input", {
+    ...(multiline ? { className: "short", rows: 4 } : { type: "text" }),
+    value: options.includes(current) ? "" : current,
+    ariaLabel: options.length ? "직접 입력" : text,
+    placeholder: example ? `예) ${example}` : options.length ? "원하는 답이 없으면 직접 입력" : "직접 입력",
+    oninput: () => (next.disabled = !input.value.trim() && !options.includes(current)),
     // 한글 조합 중에 누른 Enter는 보내지 않는다.
-    onkeydown: (event) => event.key === "Enter" && !event.isComposing && answer(input.value),
+    onkeydown: (event) => {
+      if (event.key === "Enter" && !event.isComposing && !multiline && !next.disabled) next.click();
+    },
   });
+  const next = el("button", {
+    className: "primary",
+    textContent: last ? "프롬프트 만들기" : "다음",
+    disabled: !current,
+    onclick: () => answer(input.value.trim() || current),
+  });
+  const answered = questions.map((q, index) => [q, index]).filter(([q, index]) => index < step && answers[q.slot]);
   show(
-    el("h3", { textContent: question }),
+    questions.length > 1 ? el("p", { className: "muted", textContent: `질문 ${step + 1} / ${questions.length}` }) : null,
+    questions.length > 1 ? el("progress", { max: questions.length, value: step + 1, ariaLabel: "질문 진행" }) : null,
+    el("h3", { className: "question", textContent: text }),
+    choices,
+    input,
     el(
       "div",
-      { className: "options" },
-      ...options.map((option) => el("button", { textContent: option, onclick: () => answer(option) })),
+      { className: "row" },
+      el("button", { textContent: "이전", onclick: () => (step ? showQuestion(pending, step - 1) : showStart()) }),
+      next,
+      el("button", { textContent: "건너뛰기", onclick: () => answer("") }),
     ),
-    el("div", { className: "row" }, input, el("button", { textContent: "확인", onclick: () => answer(input.value) })),
-    el("div", { className: "row" }, el("button", { textContent: "글 고치기", onclick: () => showInput() })),
+    answered.length ? el("p", { className: "muted", textContent: "지금까지 답한 내용 (누르면 고칠 수 있습니다)" }) : null,
+    answered.length
+      ? el(
+          "ul",
+          { className: "answered" },
+          ...answered.map(([q, index]) =>
+            el(
+              "li",
+              {},
+              el(
+                "button",
+                { onclick: () => showQuestion(pending, index) },
+                el("b", { textContent: slotName(q.slot) }),
+                el("span", { textContent: answers[q.slot] }),
+              ),
+            ),
+          ),
+        )
+      : null,
+    last || questions.length === 1
+      ? null
+      : el("button", { textContent: "나머지는 건너뛰고 바로 만들기", onclick: () => {
+          if (input.value.trim()) answers[slot] = input.value.trim();
+          finish();
+        } }),
   );
-  (main.querySelector(".options button") ?? input).focus();
+  (current || !options.length ? input : choices.querySelector("button")).focus();
 }
 
-function showResult(result) {
+function slotName(slot) {
+  if (slot === "타겟") return "읽는 사람";
+  return slot.startsWith("표현:") ? `"${slot.slice(3)}"의 뜻` : slot;
+}
+
+function showResult(result, pending = null) {
   const prompt = el("textarea", { value: result.prompt, ariaLabel: "최적화 프롬프트" });
   const status = el("p", { className: "muted status", role: "status" });
   const copy = async () => {
@@ -206,6 +430,15 @@ function showResult(result) {
     textContent: "입력창에 넣기",
     onclick: async () => {
       insert.disabled = true;
+      const previousAnswer = composer.readAnswer();
+      made = {
+        document: result.request.document ?? "",
+        task_type: result.task_type,
+        conditions: Object.fromEntries(result.decisions.map((d) => [d.slot, d.value])),
+        previousAnswer,
+        prompt: prompt.value,
+      };
+      check = { document: made.document, answer: "" };
       if (await composer.write(prompt.value)) return close();
       insert.disabled = false;
       status.textContent = (await copy())
@@ -217,7 +450,9 @@ function showResult(result) {
     textContent: "복사",
     onclick: async () => (status.textContent = (await copy()) ? "복사했습니다." : "복사하지 못했습니다."),
   });
-  const back = el("button", { textContent: "글 고치기", onclick: () => showInput() });
+  const back = pending
+    ? el("button", { textContent: "답 고치기", onclick: () => showQuestion(pending) })
+    : el("button", { textContent: "처음으로", onclick: () => showStart() });
   const item = (name, source, value) =>
     el(
       "li",
@@ -231,16 +466,19 @@ function showResult(result) {
     el("h3", { textContent: "이렇게 이해했습니다" }),
     el("p", {
       className: "muted",
-      textContent: `${result.task_type} · 원본 문서 ${documentLength ? `${documentLength.toLocaleString()}자` : "없음"}`,
+      textContent:
+        result.request.mode === "generate"
+          ? `글 생성${documentLength ? ` · 참고 자료 ${documentLength.toLocaleString()}자` : ""}`
+          : `${result.task_type} · 원본 문서 ${documentLength ? `${documentLength.toLocaleString()}자` : "없음"}`,
     }),
     el(
       "ul",
       {},
       ...result.decisions.map((d) =>
-        item(d.slot.startsWith("표현:") ? `"${d.slot.slice(3)}"의 뜻` : d.slot, SOURCES[d.evidence[0].source], d.value),
+        item(slotName(d.slot), SOURCES[d.evidence[0].source], d.value),
       ),
       ...result.llm_directives.map((line) => item("보충한 지침", "로컬 LLM", line)),
-      ...result.unresolved_slots.map((slot) => item(slot, "빈칸", "정하지 않음")),
+      ...result.unresolved_slots.map((slot) => item(slotName(slot), "빈칸", "정하지 않음")),
     ),
     ...result.issues.map((issue) => el("p", { className: "warn", textContent: issue.message })),
     el("h3", { textContent: "최적화 프롬프트" }),
@@ -248,6 +486,107 @@ function showResult(result) {
     el("div", { className: "actions" }, status, el("div", { className: "row" }, insert, copyButton, back)),
   );
   insert.focus({ preventScroll: true });
+}
+
+// --- 답변 검사 ---
+
+function showCheckInput(warning = null) {
+  job += 1;
+  selectTab(checkTab);
+  check.document ||= source.document;
+  if (!warning) check.answer = composer.readAnswer() || check.answer;
+  const ready = () => check.document.trim() && check.answer.trim();
+  const box = (key, label, placeholder) => {
+    const input = el("textarea", {
+      className: "half",
+      value: check[key],
+      ariaLabel: label,
+      placeholder,
+      oninput: () => {
+        check[key] = input.value;
+        start.disabled = !ready();
+      },
+    });
+    return input;
+  };
+  const llm = el("input", { type: "checkbox", checked: useLlm, onchange: () => (useLlm = llm.checked) });
+  const start = el("button", { className: "primary", textContent: "검사하기", disabled: !ready(), onclick: runCheck });
+  show(
+    alertBox(warning),
+    el("h3", { textContent: "원본 문서" }),
+    box("document", "원본 문서", "고치기 전의 글을 붙여넣어 주세요."),
+    el("h3", { textContent: "AI의 답변" }),
+    box("answer", "AI의 답변", "AI가 고쳐 준 글을 붙여넣어 주세요."),
+    el("label", {}, llm, "로컬 LLM으로 뜻도 확인 (문장마다 몇 초)"),
+    start,
+  );
+}
+
+async function runCheck() {
+  const current = ++job;
+  const document = check.document.trim();
+  const answer = check.answer.trim();
+  // 원본을 바꿔 넣었으면 앞에서 만든 프롬프트의 조건과 상관없는 글이다.
+  const known = made?.document === document ? { task_type: made.task_type, conditions: made.conditions } : {};
+  const findings = el("div", { className: "findings" });
+  const status = el("p", { role: "status", textContent: "숫자와 분량을 확인하는 중입니다…" });
+  const back = el("button", { textContent: "취소", onclick: () => showCheckInput() });
+  show(status, findings, el("div", { className: "row" }, back));
+
+  const reply = await send("/check", { document, answer, ...known });
+  if (current !== job) return;
+  if (!reply.result) return showCheckInput(reply.offline ? OFFLINE : reply.error);
+  for (const finding of reply.result.findings) {
+    addFinding(findings, finding.message, ...finding.sentences.map((s) => `답변: ${s}`));
+  }
+
+  const sentences = useLlm ? reply.result.sentences : [];
+  let checked = 0;
+  let failure = null;
+  for (const sentence of sentences) {
+    status.textContent = `뜻이 달라졌는지 확인하는 중입니다… (${checked + 1}/${sentences.length}문장)`;
+    const { result, offline, error } = await send("/check/sentence", { document, sentence });
+    if (current !== job) return;
+    if (!result) {
+      failure = offline ? OFFLINE : error;
+      break;
+    }
+    checked += 1;
+    if (!result.supported) {
+      addFinding(
+        findings,
+        "원본에 없는 내용이거나 뜻이 달라졌을 수 있습니다.",
+        `답변: ${sentence}`,
+        result.closest ? `원본: ${result.closest}` : "원본에서 비슷한 문장을 찾지 못했습니다.",
+      );
+    }
+  }
+  const count = findings.childElementCount;
+  status.textContent = count ? `확인해 볼 곳이 ${count}개 있습니다.` : "문제가 될 만한 곳을 찾지 못했습니다.";
+  if (failure) {
+    const left = `${sentences.length}문장 중 ${sentences.length - checked}문장은 뜻을 확인하지 못했습니다.`;
+    status.after(el("p", { className: "warn", role: "alert", textContent: `${left} ${failure}` }));
+  }
+  findings.after(el("p", { className: "muted", textContent: scope(reply.result.sentences.length, checked) }));
+  back.textContent = "다시 검사";
+}
+
+/** 무엇을 확인했고 무엇을 확인하지 않았는지 알린다. */
+function scope(total, checked) {
+  if (checked) return "뜻은 작은 로컬 모델이 확인해 틀리거나 놓칠 수 있습니다. 중요한 문장은 직접 비교해 주세요.";
+  if (total) return "숫자, 분량, 문장 끝만 확인했습니다. 뜻이 달라졌는지는 확인하지 않았습니다.";
+  return "숫자, 분량, 문장 끝을 확인했습니다. 뜻을 비교할 문장은 없었습니다.";
+}
+
+function addFinding(list, message, ...details) {
+  list.append(
+    el(
+      "div",
+      { className: "finding" },
+      el("b", { textContent: message }),
+      ...details.map((detail) => el("span", { textContent: detail })),
+    ),
+  );
 }
 
 chrome.runtime.onMessage.addListener((message) => {

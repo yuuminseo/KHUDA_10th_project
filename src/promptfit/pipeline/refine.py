@@ -6,13 +6,11 @@
 
 import json
 import re
-import urllib.request
 from dataclasses import dataclass
 from typing import Protocol
 
-from . import catalog
-
-DEFAULT_MODEL = "qwen3:4b-instruct"
+from . import catalog, ollama
+from .ollama import DEFAULT_MODEL
 
 _MAX_ADDED = 1  # 4B 모델은 둘째 문장부터 이미 있는 조건을 되풀이하거나 지어낸다.
 _MAX_LENGTH = 80
@@ -50,7 +48,7 @@ class OllamaRefiner:
     def __init__(
         self,
         model: str = DEFAULT_MODEL,
-        url: str = "http://127.0.0.1:11434",
+        url: str = ollama.URL,
         timeout: float = 120,
     ) -> None:
         self._model = model
@@ -58,38 +56,28 @@ class OllamaRefiner:
         self._timeout = timeout
 
     def refine(self, refine_input: RefineInput) -> tuple[str, ...]:
-        body = {
-            "model": self._model,
-            "stream": False,
-            "keep_alive": "10m",
-            "options": {"temperature": 0, "num_ctx": 4096, "num_predict": 120},
-            "format": {
-                "type": "object",
-                "properties": {
-                    "directives": {"type": "array", "items": {"type": "string"}, "maxItems": _MAX_ADDED}
-                },
-                "required": ["directives"],
+        schema = {
+            "type": "object",
+            "properties": {
+                "directives": {"type": "array", "items": {"type": "string"}, "maxItems": _MAX_ADDED}
             },
-            "messages": [
-                {"role": "system", "content": catalog.refine_guide()},
-                {"role": "user", "content": f"놓친 말: {refine_input.leftover}"},
-            ],
+            "required": ["directives"],
         }
-        request = urllib.request.Request(
-            f"{self._url}/api/chat",
-            data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json"},
-        )
-        # 회사나 학교의 프록시 설정이 있어도 이 컴퓨터로 바로 연결한다.
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try:
-            with opener.open(request, timeout=self._timeout) as response:
-                content = json.load(response)["message"]["content"]
+            content = ollama.chat(
+                self._url,
+                self._model,
+                catalog.refine_guide(),
+                f"놓친 말: {refine_input.leftover}",
+                limit=120,
+                timeout=self._timeout,
+                format=schema,
+            )
             lines = json.loads(content)["directives"]
             if not all(isinstance(line, str) for line in lines):
                 raise ValueError("지침이 문자열이 아닙니다")
             return tuple(lines)
-        except (OSError, ValueError, KeyError, TypeError) as error:
+        except ollama.ERRORS as error:
             raise RefinerUnavailable(str(error)) from error
 
 

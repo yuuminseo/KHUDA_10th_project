@@ -5,6 +5,7 @@ import urllib.request
 
 import pytest
 
+from promptfit.pipeline.judge import JudgeUnavailable
 from promptfit.server import PromptServer
 
 EXTENSION = "chrome-extension://abcdefghijklmnop"
@@ -41,13 +42,32 @@ def test_question_then_prompt_then_memory(server):
     assert (status, pending["status"]) == (200, "needs_answer")
     answer = {"slot": pending["question"]["slot"], "value": pending["question"]["options"][0]}
     status, done = call(
-        server, "/resume", {"pending": pending, "answer": answer, "use_llm": False}
+        server, "/resume", {"pending": pending, "answers": [answer], "use_llm": False}
     )
     assert (status, done["status"]) == (200, "completed")
     assert "지구 평균 기온은" in done["prompt"]
     # 한 번 정한 뜻은 다시 묻지 않고 메모리에서 가져온다.
     again = call(server, "/run", run_body())[1]
     assert {d["slot"]: d["evidence"] for d in again["decisions"]}[answer["slot"]][0]["source"] == "memory"
+
+
+def test_split_fills_the_two_boxes(server):
+    status, result = call(server, "/split", {"text": TEXT})
+    assert (status, result["instruction"]) == (200, "이 보고서 좀 깔끔하게 다듬어 줘")
+    assert result["document"].endswith("오르고 있다.")
+    assert call(server, "/split", {"text": "메일 써줘"})[1]["document"] is None
+
+
+def test_several_answers_at_once(server):
+    body = run_body("동아리 회의 일정 잡는 메일 써줘")
+    body["request"]["mode"] = "generate"
+    pending = call(server, "/run", body)[1]
+    asked = [pending["question"], *pending["more_questions"]]
+    assert [q["slot"] for q in asked][:3] == ["날짜", "시간", "장소"]
+    answers = [{"slot": "날짜", "value": "1월 15일"}, {"slot": "장소", "value": "온라인"}]
+    status, done = call(server, "/resume", {"pending": pending, "answers": answers})
+    assert (status, done["status"]) == (200, "completed")
+    assert "- 날짜: 1월 15일" in done["prompt"] and "[시간]" in done["prompt"]
 
 
 def test_only_the_extension_can_post(server):
@@ -61,3 +81,28 @@ def test_bad_input_is_reported(server):
     assert call(server, "/run", run_body(""))[0] == 400
     assert call(server, "/run", {})[0] == 400
     assert call(server, "/unknown", {})[0] == 404
+    assert call(server, "/run", run_body("가" * 1_000_000))[0] == 413
+
+
+def test_answer_check(server):
+    body = {"document": "컵이 900개 버려진다.", "answer": "컵이 90개 버려진다."}
+    status, result = call(server, "/check", body)
+    assert (status, len(result["findings"])) == (200, 2)
+    assert result["sentences"] == ["컵이 90개 버려진다."]
+    assert call(server, "/check", {"document": "글", "answer": ""})[0] == 400
+
+
+def test_sentence_check(server):
+    class Judge:
+        def supports(self, document, sentence):
+            if sentence == "오류":
+                raise JudgeUnavailable("꺼짐")
+            return sentence in document
+
+    server.judge = Judge()
+    document = "컵이 900개 버려진다."
+    good = call(server, "/check/sentence", {"document": document, "sentence": document})
+    assert good == (200, {"supported": True, "closest": None})
+    bad = call(server, "/check/sentence", {"document": document, "sentence": "컵이 90개 버려진다."})
+    assert bad == (200, {"supported": False, "closest": document})
+    assert call(server, "/check/sentence", {"document": document, "sentence": "오류"})[0] == 503

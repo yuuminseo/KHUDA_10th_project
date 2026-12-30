@@ -13,10 +13,11 @@ from ..contracts.pipeline import (
     SlotDecision,
     ValidationIssue,
 )
+from . import catalog
 from .analysis import Analysis, analyze, leftover
 from .assembly import assemble, directives, known_meanings, revised_instruction
 from .context import build_intent_input, memory_query
-from .decision import decide, drop_conflicts
+from .decision import decide, default_decision, drop_conflicts
 from .intent import IntentJudge
 from .intent.rules import RuleJudge
 from .refine import RefineInput, Refiner, RefinerUnavailable, accept
@@ -39,20 +40,27 @@ class PromptPipeline:
 
     def run(self, request: PromptRequest) -> PipelineResult:
         request = split_request(request)
-        analysis = analyze(request.instruction, request.document)
+        analysis = analyze(request.instruction, request.document, request.mode)
         memories = (
             self._memory.search(memory_query(request, analysis)) if request.use_memory else []
         )
         prediction = self._judge.predict(build_intent_input(request, analysis, memories))
-        result = decide(prediction, analysis.document_type, analysis.expressions)
-        if result.question is not None:
+        result = decide(
+            prediction,
+            analysis.document_type,
+            analysis.expressions,
+            analysis.interview,
+            has_document=request.document is not None,
+        )
+        if result.questions:
             return NeedsAnswer(
                 request=request,
                 task_type=prediction.task_type,
                 task_confidence=prediction.task_confidence,
                 decisions=result.decisions,
                 unresolved_slots=result.unresolved_slots,
-                question=result.question,
+                question=result.questions[0],
+                more_questions=result.questions[1:],
             )
         return self._complete(
             request,
@@ -63,24 +71,41 @@ class PromptPipeline:
             result.unresolved_slots,
         )
 
-    def resume(self, pending: NeedsAnswer, answer: Answer) -> PipelineResult:
-        if answer.slot != pending.question.slot:
-            raise ValueError(f"질문한 조건은 {pending.question.slot}인데 {answer.slot}에 답했습니다")
-        answered = SlotDecision(
-            slot=answer.slot,
-            action=Action.CONFIRM,
-            value=answer.value,
-            confidence=1,
-            evidence=(Evidence(source=EvidenceSource.USER_ANSWER, text=answer.value),),
-        )
+    def resume(self, pending: NeedsAnswer, *answers: Answer) -> PipelineResult:
+        values = {answer.slot: answer.value for answer in answers}
+        if unasked := values.keys() - {q.slot for q in pending.questions}:
+            raise ValueError(f"묻지 않은 조건에 답했습니다: {', '.join(unasked)}")
+        request = pending.request
+        analysis = analyze(request.instruction, request.document, request.mode)
+        decisions: list[SlotDecision] = []
+        skipped: list[str] = []
+        for decision in pending.decisions:
+            if decision.action is not Action.ASK:
+                decisions.append(decision)
+            elif value := values.get(decision.slot):
+                decisions.append(
+                    SlotDecision(
+                        slot=decision.slot,
+                        action=Action.CONFIRM,
+                        value=value,
+                        confidence=1,
+                        evidence=(Evidence(source=EvidenceSource.USER_ANSWER, text=value),),
+                    )
+                )
+            elif default := default_decision(
+                decision.slot, pending.task_type, analysis.document_type
+            ):
+                decisions.append(default)
+            elif (question := analysis.interview.get(decision.slot)) is None or question.required:
+                skipped.append(decision.slot)
         return self._complete(
-            pending.request,
-            analyze(pending.request.instruction, pending.request.document),
+            request,
+            analysis,
             pending.task_type,
             pending.task_confidence,
-            tuple(answered if d.slot == answer.slot else d for d in pending.decisions),
-            pending.unresolved_slots,
-            expression=pending.question.expression,
+            tuple(decisions),
+            (*pending.unresolved_slots, *skipped),
+            expressions={q.slot: q.expression for q in pending.questions if q.expression},
         )
 
     def _complete(
@@ -91,7 +116,7 @@ class PromptPipeline:
         task_confidence: float,
         decisions: tuple[SlotDecision, ...],
         unresolved_slots: tuple[str, ...],
-        expression: str | None = None,
+        expressions: dict[str, str] | None = None,
     ) -> Completed:
         revised = revised_instruction(request.instruction, decisions)
         decisions = drop_conflicts(decisions, task_type, revised)
@@ -113,7 +138,7 @@ class PromptPipeline:
             issues=validate(prompt, request, task_type, decisions, analysis) + llm_issues,
         )
         if request.use_memory:
-            self._remember(completed, analysis.document_type, expression)
+            self._remember(completed, analysis.document_type, expressions or {})
         return completed
 
     def _refine(
@@ -125,7 +150,8 @@ class PromptPipeline:
     ) -> tuple[tuple[str, ...], tuple[ValidationIssue, ...]]:
         meanings = known_meanings(decisions)
         missed = leftover(instruction, task_type, meanings)
-        if self._refiner is None or not missed:
+        # 새 글을 쓸 때 남은 말은 놓친 의도가 아니라 글의 재료이므로 요청 그대로 전달한다.
+        if self._refiner is None or not missed or task_type == catalog.WRITING:
             return (), ()
         refine_input = RefineInput(
             instruction=revised_instruction(instruction, decisions),
@@ -139,7 +165,7 @@ class PromptPipeline:
             return (), (ValidationIssue(message=message),)
 
     def _remember(
-        self, completed: Completed, document_type: str | None, expression: str | None
+        self, completed: Completed, document_type: str | None, expressions: dict[str, str]
     ) -> None:
         """지시나 답변에서 나온 값만 저장한다. 메모리, 원본 글, 기본값에서 온 값은 저장하지 않는다."""
         request = completed.request
@@ -155,7 +181,7 @@ class PromptPipeline:
                 "source_text": request.instruction,
                 "user_confirmed": True,
             }
-            if answered and expression is not None:
+            if answered and (expression := expressions.get(decision.slot)):
                 self._memory.save(
                     MemoryDraft(kind=MemoryKind.HABIT, expression=expression, **common)
                 )

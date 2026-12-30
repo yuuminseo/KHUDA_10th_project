@@ -2,9 +2,9 @@
 
 from collections.abc import Iterable
 
-from ..contracts.pipeline import PromptRequest, SlotDecision, ValidationIssue
+from ..contracts.pipeline import PromptMode, PromptRequest, SlotDecision, ValidationIssue
 from . import catalog
-from .analysis import Analysis
+from .analysis import Analysis, fits_other_mode
 from .assembly import directive, revised_instruction
 
 _LONG_INSTRUCTION = 300  # 이보다 긴 지시에는 원본 글이 섞여 있을 가능성이 높다.
@@ -37,8 +37,13 @@ def validate(
         issues.append(
             ValidationIssue(message="원본 문서를 찾지 못했습니다. 문서와 지시문을 함께 넣어 주세요.")
         )
-    elif request.document is None and len(request.instruction) > _LONG_INSTRUCTION:
+    elif request.mode is None and request.document is None and len(request.instruction) > _LONG_INSTRUCTION:
         issues.append(ValidationIssue(message="입력에서 원본 문서와 지시문을 나누지 못했습니다."))
-    if analysis.task_confidence < 1:
+    if fits_other_mode(request.instruction, request.mode):
+        generating = request.mode is PromptMode.GENERATE
+        kind, other = ("글을 고치는", "원문 수정") if generating else ("새 글을 쓰는", "글 생성")
+        message = f'{kind} 요청으로 보입니다. "{other}"에서 만들면 더 잘 맞습니다.'
+        issues.append(ValidationIssue(message=message))
+    elif analysis.task_confidence < 1:
         issues.append(ValidationIssue(message=f'작업 유형이 "{task_type}"인지 확인이 필요합니다.'))
     return tuple(issues)

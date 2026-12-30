@@ -1,5 +1,6 @@
 // 웹페이지에서는 이 컴퓨터의 서버를 부를 수 없으므로 요청은 모두 여기서 보낸다.
 const SERVER = "http://127.0.0.1:8765";
+const PATHS = ["/split", "/run", "/resume", "/check", "/check/sentence"];
 
 async function send(path, body) {
   let response;
@@ -18,7 +19,7 @@ async function send(path, body) {
 }
 
 chrome.runtime.onMessage.addListener((message, _sender, reply) => {
-  if (message.path !== "/run" && message.path !== "/resume") return;
+  if (!PATHS.includes(message.path)) return;
   send(message.path, message.body).then(reply);
   return true; // 답을 나중에 보낸다.
 });
