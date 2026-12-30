@@ -29,7 +29,6 @@ class DecisionResult:
 
 def decide(
     prediction: IntentPrediction,
-    instruction: str,
     document_type: str | None,
     expressions: tuple[str, ...],
 ) -> DecisionResult:
@@ -65,7 +64,7 @@ def decide(
                     reason="근거 부족, 오판 영향 높음",
                 )
             )
-        elif spec is not None and (default := spec.default_for(document_type, instruction)):
+        elif spec is not None and (default := spec.default_for(document_type)):
             decisions.append(
                 SlotDecision(
                     slot=slot.slot,
@@ -80,6 +79,29 @@ def decide(
             unresolved.append(slot.slot)
 
     return DecisionResult(tuple(decisions), tuple(unresolved), question)
+
+
+def drop_conflicts(
+    decisions: tuple[SlotDecision, ...], task_type: str, instruction: str
+) -> tuple[SlotDecision, ...]:
+    """기본값이나 원본 글로 추정한 값 가운데 사용자가 원한 것과 어긋나는 값을 뺀다.
+
+    instruction은 모호한 표현을 정한 뜻으로 고친 지시문이다.
+    예: 군더더기를 덜어 달라고 했으면 "분량은 원문과 비슷하게"를 쓰지 않는다.
+    """
+    patterns = {spec.name: spec.guess_unless for spec in catalog.tasks()[task_type].slots}
+    chosen = [d.value for d in decisions if d.value and not _is_guess(d)]
+    wanted = " ".join([instruction, *chosen])
+    return tuple(
+        d
+        for d in decisions
+        if not (_is_guess(d) and (p := patterns.get(d.slot)) and p.search(wanted))
+    )
+
+
+def _is_guess(decision: SlotDecision) -> bool:
+    guesses = {EvidenceSource.DEFAULT, EvidenceSource.DOCUMENT}
+    return bool(decision.evidence) and all(e.source in guesses for e in decision.evidence)
 
 
 def _is_known(slot: SlotPrediction) -> bool:

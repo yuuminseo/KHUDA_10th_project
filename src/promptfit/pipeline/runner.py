@@ -16,7 +16,7 @@ from ..contracts.pipeline import (
 from .analysis import Analysis, analyze, leftover
 from .assembly import assemble, directives, known_meanings, revised_instruction
 from .context import build_intent_input, memory_query
-from .decision import decide
+from .decision import decide, drop_conflicts
 from .intent import IntentJudge
 from .intent.rules import RuleJudge
 from .refine import RefineInput, Refiner, RefinerUnavailable, accept
@@ -44,9 +44,7 @@ class PromptPipeline:
             self._memory.search(memory_query(request, analysis)) if request.use_memory else []
         )
         prediction = self._judge.predict(build_intent_input(request, analysis, memories))
-        result = decide(
-            prediction, request.instruction, analysis.document_type, analysis.expressions
-        )
+        result = decide(prediction, analysis.document_type, analysis.expressions)
         if result.question is not None:
             return NeedsAnswer(
                 request=request,
@@ -96,6 +94,7 @@ class PromptPipeline:
         expression: str | None = None,
     ) -> Completed:
         revised = revised_instruction(request.instruction, decisions)
+        decisions = drop_conflicts(decisions, task_type, revised)
         llm_directives, llm_issues = self._refine(
             request.instruction, task_type, decisions, unresolved_slots
         )

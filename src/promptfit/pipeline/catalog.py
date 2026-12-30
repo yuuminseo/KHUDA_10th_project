@@ -27,7 +27,7 @@ class SlotSpec(_Resource):
     question: str | None = Field(alias="질문", default=None)
     options: tuple[str, ...] = Field(alias="선택지", default=())
     defaults: dict[str, str] = Field(alias="기본값", default_factory=dict)
-    default_unless: re.Pattern[str] | None = Field(alias="기본값_제외_패턴", default=None)
+    guess_unless: re.Pattern[str] | None = Field(alias="추정_제외_패턴", default=None)
     from_document: bool = Field(alias="원문에서_추정", default=False)
 
     @model_validator(mode="after")
@@ -36,9 +36,7 @@ class SlotSpec(_Resource):
             raise ValueError(f"영향도가 높은 조건에는 질문이 필요합니다: {self.name}")
         return self
 
-    def default_for(self, document_type: str | None, instruction: str) -> str | None:
-        if self.default_unless and self.default_unless.search(instruction):
-            return None
+    def default_for(self, document_type: str | None) -> str | None:
         return self.defaults.get(document_type or "*", self.defaults.get("*"))
 
 

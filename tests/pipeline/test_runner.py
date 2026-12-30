@@ -279,3 +279,22 @@ def test_long_text_without_instruction_or_punctuation_is_fast(pipeline):
     start = time.perf_counter()
     pipeline.run(request("가나다 라마바 " * 1000))
     assert time.perf_counter() - start < 1
+
+
+MAIL = "안녕하세요. 과제를 못 냈어요.\n\n이번 주 금요일까지 내도 되나요?"
+
+
+@pytest.mark.parametrize(
+    ("instruction", "meaning", "dropped"),
+    [
+        ("맞춤법만 고쳐줘", None, {"말투"}),  # 문장 끝을 통일하면 표현까지 바뀐다
+        ("예의 있게 고쳐줘", "높임 표현을 맞춰서", {"말투"}),
+        ("깔끔하게 고쳐줘", "군더더기 없이", {"분량"}),
+        ("자연스럽게 고쳐줘", "번역투와 어색한 표현 없이", set()),
+    ],
+)
+def test_guesses_against_the_request_are_dropped(pipeline, instruction, meaning, dropped):
+    result = pipeline.run(request(f"{MAIL}\n\n{instruction}"))
+    if meaning:
+        result = answer(pipeline, result, meaning)
+    assert {"말투", "분량"} - by_slot(result).keys() == dropped
