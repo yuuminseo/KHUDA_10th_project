@@ -19,8 +19,9 @@ def prompt_for(model, instruction="자연스럽게 다듬어 줘", answer=None, 
         PromptRequest(user_id="u1", instruction=instruction, document=document, target_model=model)
     )
     if isinstance(result, NeedsAnswer):
-        value = answer or (result.question.options or ("신입생 환영회",))[0]
-        result = pipeline.resume(result, Answer(slot=result.question.slot, value=value))
+        question = next((q for q in result.questions if q.expression), result.question)
+        value = answer or (question.options or ("신입생 환영회",))[0]
+        result = pipeline.resume(result, Answer(slot=question.slot, value=value))
     assert result.issues == ()
     return result.prompt
 

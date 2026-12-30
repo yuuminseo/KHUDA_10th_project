@@ -8,6 +8,9 @@ $directives
 ## 원칙
 $principles
 
+## 문체
+$style
+
 ## 출력 형식
 $output
 

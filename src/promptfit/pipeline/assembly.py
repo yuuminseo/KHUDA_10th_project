@@ -6,6 +6,8 @@ from string import Template
 from ..contracts.pipeline import PromptMode, PromptRequest, SlotDecision
 from . import catalog
 from .expressions import revise
+from .image import assemble_image, image_line
+from .style import style_guide
 
 _EXPRESSION = "표현"
 _OUTPUT = "출력 형식"  # AI마다 권장하는 위치가 달라 다른 지침과 나눠 넣는다.
@@ -21,6 +23,9 @@ def assemble(
 ) -> str:
     task = catalog.tasks()[task_type]
     decisions, unresolved_slots = tuple(decisions), tuple(unresolved_slots)
+    instruction = revised_instruction(request.instruction, decisions, task_type)
+    if task_type == catalog.IMAGE:
+        return assemble_image(request, decisions, unresolved_slots, document_type, instruction)
     names = {"document_type": document_type or "글"}
     facts = [directive(d.slot, d.value) for d in decisions if d.value and _is_fact(d.slot)]
     ruled = [d for d in decisions if not _is_fact(d.slot)]
@@ -41,10 +46,11 @@ def assemble(
         ),
         "facts": _bullets(facts),
         "principles": _bullets(task.principles),
+        "style": style_guide(task_type, document_type, decisions, request.instruction),
         "output": output,
         "examples": _examples(task, decisions),
         "definitions": _bullets(f'요청의 "{e}"는 "{m}"라는 뜻입니다.' for e, m in meanings.items()),
-        "instruction": revised_instruction(request.instruction, decisions),
+        "instruction": instruction,
         "document": request.document or "",
     }
     # 값이 없는 변수가 있는 블록은 뺀다. 치환 전에 나누므로 원문 속 빈 줄은 영향을 주지 않는다.
@@ -93,9 +99,11 @@ def _examples(task: catalog.TaskSpec, decisions: Iterable[SlotDecision]) -> str:
     )
 
 
-def revised_instruction(instruction: str, decisions: Iterable[SlotDecision]) -> str:
+def revised_instruction(
+    instruction: str, decisions: Iterable[SlotDecision], task_type: str | None = None
+) -> str:
     """모호한 표현을 정한 뜻으로 고친 지시문."""
-    return revise(instruction, known_meanings(decisions))
+    return revise(instruction, known_meanings(decisions), image=task_type == catalog.IMAGE)
 
 
 def known_meanings(decisions: Iterable[SlotDecision]) -> dict[str, str]:
@@ -109,6 +117,11 @@ def directives(
     """조건 이름 -> 지침 문장. 뜻을 모르는 표현도 포함한다."""
     known = {d.slot: directive(d.slot, d.value) for d in decisions if d.value}
     return known | {slot: directive(slot, None) for slot in unresolved_slots if _expression(slot)}
+
+
+def prompt_line(slot: str, value: str, task_type: str) -> str:
+    """정한 조건이 프롬프트에 들어간 모습. 빠진 조건이 없는지 검사할 때 쓴다."""
+    return image_line(slot, value) if task_type == catalog.IMAGE else directive(slot, value)
 
 
 def directive(slot: str, value: str | None) -> str:

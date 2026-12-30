@@ -27,6 +27,7 @@ class TargetModel(StrEnum):
 class PromptMode(StrEnum):
     GENERATE = "generate"  # 지시문만으로 새 글을 쓴다. 원본 글은 자료로만 쓴다.
     REVISE = "revise"  # 원본 글을 고친다.
+    IMAGE = "image"  # 이미지를 새로 만들거나 고친다.
 
 
 class PromptRequest(Contract):
@@ -146,6 +147,10 @@ class Question(Contract):
     )
     example: NonEmptyStr | None = Field(default=None, description="입력칸에 보여줄 답변 예시")
     multiline: bool = Field(default=False, description="여러 줄로 적는 질문인지")
+    quote: NonEmptyStr | None = Field(default=None, description="이 질문을 하게 된 원본 문장")
+    final_options: tuple[NonEmptyStr, ...] = Field(
+        default=(), description="고르면 나머지 질문이 필요 없는 선택지. 예: 맞춤법만"
+    )
     expression: NonEmptyStr | None = Field(
         default=None, description="뜻을 묻는 모호한 표현. 답변을 사용자 습관으로 저장할 때 쓴다."
     )
@@ -187,7 +192,7 @@ class NeedsAnswer(_ResultBase):
     status: Literal["needs_answer"] = "needs_answer"
     question: Question
     more_questions: tuple[Question, ...] = Field(
-        default=(), description="새 글을 쓸 때 이어서 물을 질문. 건너뛰어도 된다."
+        default=(), description="이어서 물을 질문. 건너뛰어도 된다."
     )
 
     @property

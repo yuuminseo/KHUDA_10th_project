@@ -43,7 +43,8 @@ def _relevance(item: MemoryItem, query: MemoryQuery) -> float:
     if item.user_id != query.user_id:
         return 0
     if item.expression is not None:
-        return 1.0 if item.expression in query.expressions else 0
+        fits = item.task_type is None or item.task_type == query.task_type
+        return 1.0 if fits and item.expression in query.expressions else 0
     if item.conversation_id is not None and item.conversation_id != query.conversation_id:
         return 0
     if item.task_type and query.task_type and item.task_type != query.task_type:

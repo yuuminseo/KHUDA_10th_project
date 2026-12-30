@@ -36,7 +36,7 @@ def main() -> None:
         "--mode",
         type=PromptMode,
         choices=list(PromptMode),
-        help="generate는 글 생성, revise는 원문 수정. 없으면 지시문을 보고 정한다",
+        help="generate는 글 생성, revise는 원문 수정, image는 이미지 생성. 없으면 지시문을 보고 정한다",
     )
     parser.add_argument("--no-memory", action="store_true", help="메모리를 쓰지 않는다")
     parser.add_argument(
@@ -54,7 +54,7 @@ def main() -> None:
     document = args.document.read_text(encoding="utf-8").strip() if args.document else None
     refiner = OllamaRefiner(args.llm) if args.llm else None
     pipeline = PromptPipeline(InMemoryStore(), refiner=refiner)
-    what = "지시문을 쓰고" if args.mode is PromptMode.GENERATE else "원본 문서와 지시문을 함께 붙여넣고"
+    what = "지시문을 쓰고" if args.mode in (PromptMode.GENERATE, PromptMode.IMAGE) else "원본 문서와 지시문을 함께 붙여넣고"
     print(f"{what}, 다음 줄에 {END}을 입력하세요.")
     print(f"바로 {END}을 입력하면 종료합니다. (정한 내용은 종료할 때까지 기억합니다)")
     try:
@@ -90,6 +90,8 @@ def _ask(pending: NeedsAnswer) -> list[Answer]:
     answers = []
     for step, question in enumerate(pending.questions, 1):
         print(f"\n({step}/{len(pending.questions)}) {question.text}")
+        if question.quote:
+            print(f"  원본: {question.quote}")
         for number, option in enumerate(question.options, 1):
             print(f"  {number}. {option}")
         guide = "번호 또는 직접 입력" if question.options else "직접 입력"
@@ -98,6 +100,8 @@ def _ask(pending: NeedsAnswer) -> list[Answer]:
             text = question.options[int(text) - 1]
         if text:
             answers.append(Answer(slot=question.slot, value=text))
+        if text in question.final_options:
+            break
     return answers
 
 

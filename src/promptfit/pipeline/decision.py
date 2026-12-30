@@ -13,15 +13,13 @@ from ..contracts.pipeline import (
     SlotPrediction,
     expression_slot,
 )
-from . import catalog
+from . import catalog, image
 from .catalog import Impact, QuestionSpec, SlotSpec
 
 CONFIRM_FROM = 0.9  # 이 이상이고 요청이나 원본 글에 근거가 있으면 확정
 INFER_FROM = 0.6  # 이 이상이면 추론한 값을 사용
-
-
-MAX_QUESTIONS = 7  # 새 글을 쓸 때. 고치는 작업에서는 하나만 묻는다.
-_STYLE = (catalog.MOOD, catalog.LENGTH)  # 내용을 먼저 묻고 마지막에 묻는 조건
+MAX_QUESTIONS = 7
+_STYLE = (catalog.MOOD, catalog.LENGTH, *image.LOOK)  # 내용을 먼저 묻고 마지막에 묻는 조건
 
 
 @dataclass(frozen=True)
@@ -37,16 +35,29 @@ def decide(
     expressions: tuple[str, ...],
     interview: dict[str, QuestionSpec],
     has_document: bool,
+    quotes: dict[str, str] | None = None,
 ) -> DecisionResult:
     """값을 쓸 조건과 물을 조건을 나눈다. 질문은 묻는 순서대로 담는다."""
     specs = {spec.name: spec for spec in catalog.tasks()[prediction.task_type].slots}
     unknown = {slot.slot: slot for slot in prediction.slots if not _is_known(slot)}
     vague = [slot for e in expressions if (slot := expression_slot(e)) in unknown]
-    if prediction.task_type == catalog.WRITING:
+    drawing = prediction.task_type == catalog.IMAGE
+    if drawing:
+        asked = _in_order([s for s in interview if s in unknown], vague)
+    elif prediction.task_type == catalog.WRITING:
         asked = _interview_order([s for s in interview if s in unknown], vague, interview)
     else:
         high = [s for s in unknown if s in specs and specs[s].impact is Impact.HIGH]
-        asked = [*vague, *high][:1]
+        if vague and prediction.task_type == catalog.TONE:
+            high = []  # "어른스럽게 바꿔 줘"의 뜻이 곧 말투다.
+        # "맞춤법만"이면 글의 내용이나 모양을 물을 필요가 없다.
+        finished = any(
+            s.value in specs[s.slot].final_options
+            for s in prediction.slots
+            if s.slot in specs and _is_known(s)
+        )
+        chosen = [] if finished else [s for s in interview if s in unknown]
+        asked = [*high, *vague, *chosen][:MAX_QUESTIONS]
 
     decisions: list[SlotDecision] = []
     unresolved: list[str] = []
@@ -69,10 +80,29 @@ def decide(
 
     expression_of = {expression_slot(e): e for e in expressions}
     questions = tuple(
-        _question(unknown[s], expression_of.get(s), interview.get(s), specs.get(s), has_document)
+        _question(unknown[s], expression_of.get(s), interview.get(s), specs.get(s), has_document, drawing)
         for s in asked
     )
+    questions = tuple(
+        q.model_copy(update={"quote": (quotes or {}).get(q.slot)}) for q in _no_repeat(questions, specs)
+    )
     return DecisionResult(tuple(decisions), tuple(unresolved), questions)
+
+
+def _no_repeat(questions: tuple[Question, ...], specs: dict[str, SlotSpec]) -> list[Question]:
+    """따로 물을 것은 모호한 표현의 선택지에서 뺀다. 예: 표로 정리할지 물으면 "깔끔하게"의 뜻에서 뺀다."""
+    replaced = {
+        option
+        for q in questions
+        if (spec := specs.get(q.slot)) and spec.document_question
+        for option in spec.document_question.replaces
+    }
+    return [
+        q.model_copy(update={"options": tuple(o for o in q.options if o not in replaced)})
+        if q.expression
+        else q
+        for q in questions
+    ]
 
 
 def _interview_order(
@@ -81,6 +111,10 @@ def _interview_order(
     """내용, 모호한 표현, 분위기와 분량의 순서. 꼭 물을 것이 없으면 아무것도 묻지 않는다."""
     if not vague and not any(interview[slot].required for slot in slots):
         return []
+    return _in_order(slots, vague)
+
+
+def _in_order(slots: list[str], vague: list[str]) -> list[str]:
     style = [slot for slot in slots if slot in _STYLE]
     facts = [slot for slot in slots if slot not in _STYLE]
     room = max(MAX_QUESTIONS - len(vague) - len(style), 0)
@@ -145,11 +179,12 @@ def _question(
     interview: QuestionSpec | None,
     spec: SlotSpec | None,
     has_document: bool,
+    drawing: bool = False,
 ) -> Question:
     example, multiline = None, False
     if expression is not None:
-        known = catalog.ambiguous_expressions().get(expression)
-        options = known.meanings if known else ()
+        known = catalog.ambiguous_expressions(drawing).get(expression)
+        options = known.meanings if known else image.HOW_TO_SHOW if drawing else ()
         if not has_document:
             options = tuple(o for o in options if "원문" not in o)
         text = f'"{expression}"의 뜻을 {"골라" if options else "구체적으로 적어"} 주세요.'
@@ -170,4 +205,5 @@ def _question(
         example=example,
         multiline=multiline,
         expression=expression,
+        final_options=spec.final_options if spec is not None else (),
     )

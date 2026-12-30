@@ -51,6 +51,7 @@ class PromptPipeline:
             analysis.expressions,
             analysis.interview,
             has_document=request.document is not None,
+            quotes=analysis.quotes,
         )
         if result.questions:
             return NeedsAnswer(
@@ -77,6 +78,7 @@ class PromptPipeline:
             raise ValueError(f"묻지 않은 조건에 답했습니다: {', '.join(unasked)}")
         request = pending.request
         analysis = analyze(request.instruction, request.document, request.mode)
+        finished = any(values.get(q.slot) in q.final_options for q in pending.questions)
         decisions: list[SlotDecision] = []
         skipped: list[str] = []
         for decision in pending.decisions:
@@ -96,6 +98,8 @@ class PromptPipeline:
                 decision.slot, pending.task_type, analysis.document_type
             ):
                 decisions.append(default)
+            elif finished:
+                continue
             elif (question := analysis.interview.get(decision.slot)) is None or question.required:
                 skipped.append(decision.slot)
         return self._complete(
@@ -118,7 +122,7 @@ class PromptPipeline:
         unresolved_slots: tuple[str, ...],
         expressions: dict[str, str] | None = None,
     ) -> Completed:
-        revised = revised_instruction(request.instruction, decisions)
+        revised = revised_instruction(request.instruction, decisions, task_type)
         decisions = drop_conflicts(decisions, task_type, revised)
         llm_directives, llm_issues = self._refine(
             request.instruction, task_type, decisions, unresolved_slots
@@ -148,10 +152,11 @@ class PromptPipeline:
         decisions: tuple[SlotDecision, ...],
         unresolved_slots: tuple[str, ...],
     ) -> tuple[tuple[str, ...], tuple[ValidationIssue, ...]]:
+        if self._refiner is None or task_type in (catalog.WRITING, catalog.IMAGE):
+            return (), ()  # 새로 만들 때 남은 말은 놓친 의도가 아니라 재료이므로 요청 그대로 전달한다.
         meanings = known_meanings(decisions)
         missed = leftover(instruction, task_type, meanings)
-        # 새 글을 쓸 때 남은 말은 놓친 의도가 아니라 글의 재료이므로 요청 그대로 전달한다.
-        if self._refiner is None or not missed or task_type == catalog.WRITING:
+        if not missed:
             return (), ()
         refine_input = RefineInput(
             instruction=revised_instruction(instruction, decisions),
@@ -182,8 +187,11 @@ class PromptPipeline:
                 "user_confirmed": True,
             }
             if answered and (expression := expressions.get(decision.slot)):
+                scope = catalog.IMAGE if completed.task_type == catalog.IMAGE else None
                 self._memory.save(
-                    MemoryDraft(kind=MemoryKind.HABIT, expression=expression, **common)
+                    MemoryDraft(
+                        kind=MemoryKind.HABIT, expression=expression, task_type=scope, **common
+                    )
                 )
             elif (answered or requested) and request.conversation_id is not None:
                 # 주제나 분량은 그 작업에만 맞으므로 같은 대화 안에서만 다시 쓴다.

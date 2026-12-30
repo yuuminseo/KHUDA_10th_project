@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from ..contracts.pipeline import PromptMode
-from . import catalog
+from . import catalog, image
 from .expressions import find_expressions
 
 # "표로 하지 말고"처럼 부정된 조건은 추출하지 않는다.
@@ -32,6 +32,8 @@ _FILLERS = set("조금 이거 이것 이걸 거라 거야 건데 글을 문서 �
 FOLLOWUP = re.compile(r"다시|이어서|이어\s?써|마저|계속|아까|방금")
 _DETAILS = 6  # 조건으로 처리하고 남은 말이 이만큼 있으면 글에 넣을 내용을 적은 것으로 본다.
 _TOPIC_HINT = 4
+_QUOTE = 90  # 질문에 보여줄 원본 문장의 최대 길이
+_TEXT_FOR_IMAGE = re.compile(r"(?:글|문구|설명|대본|캡션|제목)[을를]?\s*(?:\S+\s)?(?:만들|생성|뽑아|지어|추천)")
 _REWRITE = re.compile(r"(?:다시|고쳐)\s*써")
 
 _TONES = {
@@ -49,18 +51,25 @@ class Analysis:
     document_tone: str | None
     explicit_slots: dict[str, str]
     expressions: tuple[str, ...]
-    interview: dict[str, catalog.QuestionSpec]  # 새 글을 쓸 때 물을 조건과 질문
+    interview: dict[str, catalog.QuestionSpec]  # 글 종류나 원본 글을 보고 고른 질문
+    quotes: dict[str, str]  # 조건 -> 그 질문을 하게 된 원본 문장
 
 
 def analyze(
     instruction: str, document: str | None = None, mode: PromptMode | None = None
 ) -> Analysis:
     task_type, task_confidence = find_task(instruction, document is not None, mode)
+    if task_type == catalog.IMAGE:
+        return _analyze_image(instruction, task_confidence)
     document_type = find_document_type(instruction) or (
         find_document_type(_title(document)) if document else None
     )
     explicit = _find_conditions(instruction, task_type)
     expressions = tuple(dict.fromkeys(f.expression for f in find_expressions(instruction)))
+    if task_type == catalog.WRITING:
+        interview = _plan_interview(instruction, document_type, explicit, expressions, document)
+    else:
+        interview = _document_questions(task_type, instruction, document, document_type)
     return Analysis(
         task_type=task_type,
         task_confidence=task_confidence,
@@ -68,10 +77,53 @@ def analyze(
         document_tone=_find_tone(document) if document else None,
         explicit_slots=explicit,
         expressions=expressions,
-        interview=_plan_interview(instruction, document_type, explicit, expressions, document)
-        if task_type == catalog.WRITING
-        else {},
+        interview=interview,
+        quotes=_quotes(interview, document or ""),
     )
+
+
+def _analyze_image(instruction: str, task_confidence: float) -> Analysis:
+    kind = image.find_type(instruction)
+    explicit = _find_conditions(instruction, catalog.IMAGE)
+    if text := image.quoted_text(instruction, kind):
+        explicit[image.TEXT] = text
+    found = find_expressions(instruction, image=True)
+    expressions = tuple(dict.fromkeys(f.expression for f in found))
+    followup = bool(FOLLOWUP.search(instruction)) and kind is None
+    return Analysis(
+        task_type=catalog.IMAGE,
+        task_confidence=task_confidence,
+        document_type=kind,
+        document_tone=None,
+        explicit_slots=explicit,
+        expressions=expressions,
+        interview=image.plan_questions(instruction, kind, explicit, expressions, followup),
+        quotes={},
+    )
+
+
+def _document_questions(
+    task_type: str, instruction: str, document: str | None, document_type: str | None
+) -> dict[str, catalog.QuestionSpec]:
+    """AI가 혼자 정할 수 없는 점이 원본 글에 있을 때만 묻는다."""
+    return {
+        spec.name: question
+        for spec in catalog.tasks()[task_type].slots
+        if document and (question := spec.document_question)
+        and question.fits(instruction, document, document_type)
+    }
+
+
+def _quotes(questions: dict[str, catalog.QuestionSpec], document: str) -> dict[str, str]:
+    """질문마다 가장 잘 맞는 원본 문장 하나."""
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", document) if s.strip()]
+    quotes = {}
+    for slot, question in questions.items():
+        pattern = getattr(question, "document_pattern", None)
+        if pattern and sentences:
+            best = max(sentences, key=lambda s: (len(pattern.findall(s)), len(s)))
+            quotes[slot] = best if len(best) <= _QUOTE else f"{best[:_QUOTE]}…"
+    return quotes
 
 
 def _plan_interview(
@@ -111,7 +163,11 @@ def find_task(
         return catalog.WRITING, 1.0
     if mode is PromptMode.REVISE:
         return _find_editing(instruction) or (catalog.PROOFREADING, 0.5)
+    if mode is PromptMode.IMAGE:
+        return catalog.IMAGE, 1.0
     writes = bool(catalog.tasks()[catalog.WRITING].pattern.search(instruction))
+    if not has_document and not writes and _draws(instruction):
+        return catalog.IMAGE, 1.0
     if has_document:
         if writes and _is_new_text(instruction):
             return catalog.WRITING, 1.0
@@ -123,12 +179,26 @@ def find_task(
     return catalog.WRITING, 1.0 if find_document_type(instruction) else 0.5
 
 
-def fits_other_mode(instruction: str, mode: PromptMode | None) -> bool:
-    """고른 기능과 지시가 어긋나는지. 예: "글 생성"을 고르고 "이 글 다듬어 줘"라고 쓴 것."""
+def better_mode(instruction: str, mode: PromptMode | None) -> PromptMode | None:
+    """고른 기능과 지시가 어긋나면 맞는 기능. 예: "글 생성"을 고르고 "이 글 다듬어 줘"라고 쓴 것."""
     writes = bool(catalog.tasks()[catalog.WRITING].pattern.search(instruction))
-    if mode is PromptMode.GENERATE:
-        return not writes and (_find_editing(instruction) or ("", 0))[1] == 1
-    return mode is PromptMode.REVISE and writes and _is_new_text(instruction)
+    if mode is PromptMode.GENERATE and not writes:
+        if _draws(instruction):
+            return PromptMode.IMAGE
+        if (_find_editing(instruction) or ("", 0))[1] == 1:
+            return PromptMode.REVISE
+    if mode is PromptMode.REVISE and writes and _is_new_text(instruction):
+        return PromptMode.GENERATE
+    if mode is PromptMode.IMAGE and writes and find_document_type(instruction) and not _draws(instruction):
+        return PromptMode.GENERATE
+    return None
+
+
+def _draws(instruction: str) -> bool:
+    """이미지를 만들라는 요청인지. "포스터 문구 만들어 줘"는 글이다."""
+    return bool(catalog.tasks()[catalog.IMAGE].pattern.search(instruction)) and not _TEXT_FOR_IMAGE.search(
+        instruction
+    )
 
 
 def uses_material(instruction: str) -> bool:
@@ -160,7 +230,7 @@ def _is_new_text(instruction: str) -> bool:
 
 
 def _find_editing(instruction: str) -> tuple[str, float] | None:
-    editing = [t for t in catalog.tasks().values() if t.task_type != catalog.WRITING]
+    editing = [t for t in catalog.tasks().values() if t.task_type not in (catalog.WRITING, catalog.IMAGE)]
     for task in editing:
         if task.pattern.search(instruction):
             return task.task_type, 1.0

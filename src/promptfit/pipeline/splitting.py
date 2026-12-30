@@ -36,7 +36,7 @@ _STATEMENT = re.compile(r"(?:다|요|죠|음|함|임)[.!?]+$")
 
 def split_request(request: PromptRequest) -> PromptRequest:
     """문서가 따로 들어오지 않았으면 지시에서 찾아 나눈다."""
-    if request.document is not None:
+    if request.document is not None or request.mode is PromptMode.IMAGE:
         return request
     document, instruction = split_prompt(request.instruction)
     if request.mode is PromptMode.GENERATE and not (document and uses_material(instruction)):

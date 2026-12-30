@@ -16,7 +16,8 @@ def run(instruction, answer=None):
     text = f"{DOCUMENT}\n\n{instruction}"
     result = pipeline.run(PromptRequest(user_id="u1", instruction=text, target_model="claude"))
     if answer:
-        result = pipeline.resume(result, Answer(slot=result.question.slot, value=answer))
+        question = next((q for q in result.questions if q.expression), result.question)
+        result = pipeline.resume(result, Answer(slot=question.slot, value=answer))
     return result
 
 
@@ -79,5 +80,5 @@ def test_fixed_values_are_written_as_full_sentences():
             if spec.name in ("수정 범위", "말투", "원문 유지 정도", "요약 범위", "출력 형식"):
                 assert {*spec.options, *spec.defaults.values()} <= set(sentences[spec.name])
     for rule in catalog.condition_rules():
-        if rule.value and rule.slot != "목적":
+        if rule.value and rule.slot != "목적" and rule.tasks != (catalog.IMAGE,):
             assert rule.value in sentences[rule.slot]

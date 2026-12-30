@@ -37,7 +37,9 @@ def by_slot(result):
 
 
 def answer(pipeline, pending, value):
-    return pipeline.resume(pending, Answer(slot=pending.question.slot, value=value))
+    """모호한 표현의 뜻을 물었으면 그 질문에, 아니면 첫 질문에 답한다."""
+    question = next((q for q in pending.questions if q.expression), pending.question)
+    return pipeline.resume(pending, Answer(slot=question.slot, value=value))
 
 
 def test_complete_instruction_needs_no_question(pipeline):
@@ -79,10 +81,10 @@ def test_every_vague_word_is_asked_once_when_writing(pipeline):
     assert "표현:자세하게" in done.unresolved_slots
 
 
-def test_only_one_question_when_revising(pipeline):
+def test_scope_then_vague_words_when_revising(pipeline):
     pending = pipeline.run(request("깔끔하고 자세하게 고쳐줘", document=DOCUMENT))
-    assert [q.slot for q in pending.questions] == ["표현:깔끔하게"]
-    assert "표현:자세하게" in pending.unresolved_slots
+    slots = [q.slot for q in pending.questions]
+    assert slots == ["수정 범위", "표현:깔끔하게", "표현:자세하게"]
 
 
 def test_missing_topic_is_open_question(pipeline):
@@ -109,6 +111,12 @@ def test_topic_before_document_name_is_inferred_not_confirmed(pipeline):
         ("블로그에 올릴 제주도 여행 후기 써줘", "제주도 여행"),
         ("환경 보호를 위한 실천 방안 보고서 써줘", "환경 보호를 위한 실천 방안"),
         ("청소년의 역할 변화 보고서 써줘", "청소년의 역할 변화"),
+        ("제주도 여행을 블로그 글로 써줘", "제주도 여행"),
+        ("기후 변화를 보고서로 써줘", "기후 변화"),
+        ("우리 마을 블로그 글 써줘", "우리 마을"),
+        ("할머니와 보낸 여름 이야기를 에세이로 써줘", "할머니와 보낸 여름 이야기"),
+        ("도서관 자리를 못 잡은 날 이야기를 에세이로 써줘", "도서관 자리를 못 잡은 날 이야기"),
+        ("재미있는 이야기를 블로그 글로 써줘", None),
     ],
 )
 def test_guessed_topic(pipeline, instruction, topic):
@@ -207,9 +215,10 @@ DOCUMENT = "기후 변화의 영향\n\n기온이 오르고 있다. 농업 생산
 
 
 def test_document_and_instruction_in_one_prompt(pipeline):
-    """파이프라인 문서의 예시: 모호한 표현의 뜻만 묻고 나머지는 원본과 기본값으로 정한다."""
+    """파이프라인 문서의 예시: 답하지 않은 조건은 원본과 기본값으로 정한다."""
     pending = pipeline.run(request(f"{DOCUMENT}\n\n이 보고서 좀 자연스럽게 다듬어 줘"))
-    assert (pending.task_type, pending.question.slot) == ("교정", "표현:자연스럽게")
+    assert pending.task_type == "교정"
+    assert [q.slot for q in pending.questions] == ["수정 범위", "표현:자연스럽게"]
     assert pending.request.document == DOCUMENT
     assert pending.request.instruction == "이 보고서 좀 자연스럽게 다듬어 줘"
 
@@ -256,7 +265,7 @@ def test_expression_then_scope_are_learned_one_by_one(pipeline):
     text = f"{DOCUMENT}\n\n이 보고서 자연스럽게 다듬어 줘"
     answer(pipeline, pipeline.run(request(text)), "번역투와 어색한 표현 없이")
     second = pipeline.run(request(text))
-    assert second.question.slot == "수정 범위"
+    assert [q.slot for q in second.questions] == ["수정 범위"]
     answer(pipeline, second, "문단 구성까지")
     third = pipeline.run(request(text))
     assert third.status == "completed"
@@ -267,7 +276,8 @@ def test_expression_then_scope_are_learned_one_by_one(pipeline):
 def test_expression_outside_dictionary_is_asked_openly_and_remembered(pipeline):
     text = f"{DOCUMENT}\n\n이 글 몽글몽글하게 고쳐줘"
     pending = pipeline.run(request(text))
-    assert (pending.question.expression, pending.question.options) == ("몽글몽글하게", ())
+    asked = pending.questions[-1]
+    assert (asked.expression, asked.options) == ("몽글몽글하게", ())
     done = answer(pipeline, pending, "부드러운 단어로")
     assert done.revised_instruction == "이 글 몽글몽글하게(부드러운 단어로) 고쳐줘"
     later = pipeline.run(request(text, conversation_id="c2"))

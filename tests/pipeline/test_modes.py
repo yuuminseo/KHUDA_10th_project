@@ -122,7 +122,7 @@ def test_options_do_not_assume_a_source_when_writing():
     options = next(q.options for q in writing.questions if q.expression)
     assert options and not any("원문" in option for option in options)
     revising = run(f"{DOCUMENT}\n\n이 글 감동적으로 고쳐줘", "revise")
-    assert any("원문" in option for option in revising.question.options)
+    assert any("원문" in option for q in revising.questions for option in q.options)
 
 
 @pytest.mark.parametrize(

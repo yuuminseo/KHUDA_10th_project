@@ -6,6 +6,10 @@
 $principles
 </constraints>
 
+<korean_style>
+$style
+</korean_style>
+
 <output_format>
 $output
 </output_format>

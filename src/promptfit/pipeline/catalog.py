@@ -4,7 +4,7 @@ import re
 from enum import StrEnum
 from functools import cache
 from importlib.resources import files
-from typing import Any, Self
+from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
@@ -20,6 +20,38 @@ class _Resource(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
+class QuestionSpec(_Resource):
+    """새 글을 쓰기 전에 물을 질문 하나."""
+
+    text: str = Field(alias="질문")
+    options: tuple[str, ...] = Field(alias="선택지", default=())
+    example: str | None = Field(alias="예시", default=None)
+    multiline: bool = Field(alias="길게", default=False)
+    required: bool = Field(alias="필수", default=True)
+    already: re.Pattern[str] | None = Field(alias="이미_적음", default=None)
+
+
+class DocumentQuestion(QuestionSpec):
+    """원본 글이나 지시에 이런 말이 있을 때만 묻는 질문. 예: 개인 경험이 섞인 보고서."""
+
+    required: bool = Field(alias="필수", default=False)
+    document_pattern: re.Pattern[str] | None = Field(alias="원문_패턴", default=None)
+    minimum: int = Field(alias="최소_횟수", default=1)
+    instruction_pattern: re.Pattern[str] | None = Field(alias="지시_패턴", default=None)
+    document_types: tuple[str, ...] = Field(alias="묻는_글", default=())
+    replaces: tuple[str, ...] = Field(alias="대신하는_선택지", default=())
+
+    def fits(self, instruction: str, document: str, document_type: str | None) -> bool:
+        if self.document_types and (document_type or "*") not in self.document_types:
+            return False
+        if self.already and self.already.search(instruction):
+            return False
+        if self.instruction_pattern and not self.instruction_pattern.search(instruction):
+            return False
+        pattern = self.document_pattern
+        return pattern is None or len(pattern.findall(document)) >= self.minimum
+
+
 class SlotSpec(_Resource):
     name: str = Field(alias="이름")
     impact: Impact = Field(alias="영향도")
@@ -29,6 +61,8 @@ class SlotSpec(_Resource):
     defaults: dict[str, str] = Field(alias="기본값", default_factory=dict)
     guess_unless: re.Pattern[str] | None = Field(alias="추정_제외_패턴", default=None)
     from_document: bool = Field(alias="원문에서_추정", default=False)
+    final_options: tuple[str, ...] = Field(alias="끝내는_선택지", default=())
+    document_question: DocumentQuestion | None = Field(alias="원문_질문", default=None)
 
     @model_validator(mode="after")
     def _high_impact_needs_question(self) -> Self:
@@ -47,17 +81,6 @@ class Example(_Resource):
     value: str = Field(alias="값")
     source: str = Field(alias="원문")
     result: str = Field(alias="결과")
-
-
-class QuestionSpec(_Resource):
-    """새 글을 쓰기 전에 물을 질문 하나."""
-
-    text: str = Field(alias="질문")
-    options: tuple[str, ...] = Field(alias="선택지", default=())
-    example: str | None = Field(alias="예시", default=None)
-    multiline: bool = Field(alias="길게", default=False)
-    required: bool = Field(alias="필수", default=True)
-    already: re.Pattern[str] | None = Field(alias="이미_적음", default=None)
 
 
 class KindSpec(_Resource):
@@ -117,6 +140,27 @@ class TaskSpec(_Resource):
         return tuple(spec.name for spec in self.slots)
 
 
+class StyleRule(_Resource):
+    text: str = Field(alias="문장")
+    only: tuple[str, ...] = Field(alias="넣는_글", default=())
+    excluded: tuple[str, ...] = Field(alias="빼는_글", default=())
+    unless: re.Pattern[str] | None = Field(alias="빼는_때", default=None)
+    feature: Literal["글 생성", "원문 수정"] | None = Field(alias="기능", default=None)
+
+
+class StyleSample(_Resource):
+    kinds: tuple[str, ...] = Field(alias="글")
+    stiff: str = Field(alias="딱딱함")
+    natural: str = Field(alias="자연스러움")
+    unless: re.Pattern[str] | None = Field(alias="빼는_때", default=None)
+
+
+class Style(_Resource):
+    unless: re.Pattern[str] = Field(alias="쓰지_않는_때")
+    rules: tuple[StyleRule, ...] = Field(alias="기준")
+    samples: tuple[StyleSample, ...] = Field(alias="보기")
+
+
 class AmbiguousExpression(_Resource):
     expression: str = Field(alias="표현")
     variants: tuple[str, ...] = Field(alias="변형", default=())
@@ -141,19 +185,36 @@ DETAILS = "핵심 내용"
 MOOD = "분위기"
 LENGTH = "분량"
 PROOFREADING = "교정"
+TONE = "어조 변환"
+IMAGE = "이미지"
 
 
 @cache
 def tasks() -> dict[str, TaskSpec]:
     """작업 유형 목록. 한 지시가 여러 유형에 맞으면 앞의 것을 고른다."""
-    names = ("writing", "summary", "tone", "proofreading")
+    names = ("writing", "summary", "tone", "proofreading", "image")
     specs = [TaskSpec.model_validate_json(_read(f"slots/{name}.json")) for name in names]
     return {spec.task_type: spec for spec in specs}
 
 
 @cache
+def style() -> Style:
+    return Style.model_validate_json(_read("style.json"))
+
+
+@cache
 def interview() -> Interview:
     return Interview.model_validate_json(_read("interview.json"))
+
+
+@cache
+def image_interview() -> Interview:
+    return Interview.model_validate_json(_read("image.json"))
+
+
+@cache
+def image_types() -> dict[str, tuple[str, ...]]:
+    return TypeAdapter(dict[str, tuple[str, ...]]).validate_json(_read("lexicon/image_types.json"))
 
 
 @cache
@@ -164,8 +225,10 @@ def document_types() -> dict[str, tuple[str, ...]]:
 
 
 @cache
-def ambiguous_expressions() -> dict[str, AmbiguousExpression]:
-    items = TypeAdapter(list[AmbiguousExpression]).validate_json(_read("lexicon/ambiguous.json"))
+def ambiguous_expressions(image: bool = False) -> dict[str, AmbiguousExpression]:
+    """같은 "깔끔하게"도 글과 이미지에서 뜻이 달라 사전을 따로 둔다."""
+    name = "ambiguous_image" if image else "ambiguous"
+    items = TypeAdapter(list[AmbiguousExpression]).validate_json(_read(f"lexicon/{name}.json"))
     return {item.expression: item for item in items}
 
 

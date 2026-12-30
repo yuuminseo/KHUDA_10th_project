@@ -58,7 +58,7 @@ def test_missed_intent_is_added_after_dictionary_directives():
         "짧게",
         "문장을 고칩니다. 다시 읽고 고칩니다.",
         "맞춤법, 띄어쓰기, 문장 부호만 고치고 표현과 문단 구성은 바꾸지 않습니다" * 2 + ".",
-        "원문의 의미와 핵심 표현을 최대한 유지합니다.",  # 이미 있는 지침
+        "원문의 사실, 수치, 주장은 그대로 유지하되 표현은 새로 써도 됩니다.",  # 이미 있는 지침
     ],
 )
 def test_unreliable_lines_are_rejected(line):

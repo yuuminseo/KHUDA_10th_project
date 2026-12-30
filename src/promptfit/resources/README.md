@@ -4,21 +4,23 @@
 
 ## `slots/`: 작업 유형별 조건 목록
 
-`proofreading.json`(교정), `summary.json`(요약), `tone.json`(어조 변환), `writing.json`(작성)이 있습니다. 파일을 추가하면 `pipeline/catalog.py`의 `tasks`에도 이름을 넣습니다.
+`proofreading.json`(교정), `summary.json`(요약), `tone.json`(어조 변환), `writing.json`(작성), `image.json`(이미지)이 있습니다. 파일을 추가하면 `pipeline/catalog.py`의 `tasks`에도 이름을 넣습니다.
 
 | 항목 | 뜻 |
 | --- | --- |
 | `구분_패턴` | 지시에서 작업 유형을 알아보는 정규식. `애매한_패턴`에 맞으면 확인이 필요하다고 표시한다 |
 | `역할`, `작업_지시`, `원칙` | 템플릿에 들어가는 작업 유형별 문구 |
-| `영향도` | 잘못 짐작했을 때 결과가 크게 달라지면 `높음`. `높음`인 조건만 질문한다 |
+| `영향도` | 잘못 짐작했을 때 결과가 크게 달라지면 `높음`. `높음`인 조건은 모르면 질문한다 |
 | `필수` | `true`인데 값을 모르면 빈칸으로 보여준다. `false`면 표시하지 않는다 |
 | `질문`, `선택지` | 선택지가 없으면 직접 입력하는 질문이 된다 |
 | `기본값` | 문서 유형별 안전한 기본값. `*`는 나머지 모든 유형 |
 | `추정_제외_패턴` | 지시나 고른 뜻에 이 말이 있으면, 기본값이나 원본 글로 추정한 값을 쓰지 않는다. 예: "군더더기 없이"를 골랐으면 분량을 원문에 맞추지 않는다 |
 | `원문에서_추정` | `true`면 원본 문서의 말투를 값으로 쓴다 |
 | `예시` | `조건`이 `값`으로 정해졌을 때 보여줄 `원문`과 `결과`. Claude와 Gemini 템플릿에만 들어간다. 평가 문항에 나오는 문장은 쓰지 않는다 |
+| `끝내는_선택지` | 고르면 나머지 질문을 하지 않는 선택지 |
+| `원문_질문` | 원본이나 지시가 맞을 때만 묻는 질문. `원문_패턴`이 `최소_횟수` 이상 나오고, `지시_패턴`에 맞고, `이미_적음`에 맞지 않고, 글 종류가 `묻는_글`에 있을 때 묻는다(`*`는 종류를 모르는 글). `대신하는_선택지`는 모호한 표현의 선택지에서 뺀다 |
 
-모호한 표현의 뜻을 가장 먼저 묻고, 그다음은 조건을 적은 순서대로입니다. `writing.json`의 질문은 아래 `interview.json`에 따로 있습니다.
+영향도가 `높음`인 조건, 모호한 표현의 뜻, `원문_질문`의 순서로 묻습니다. `writing.json`의 질문은 아래 `interview.json`에 따로 있습니다.
 
 ## `interview.json`: 새 글을 쓸 때 묻는 질문
 
@@ -30,6 +32,20 @@
 | `상황을_보지_않는_글` | 보고서나 자기소개서처럼 상황 질문이 필요 없는 글 |
 
 묻는 순서는 내용 → 모호한 표현의 뜻 → 분위기, 분량이고 최대 7개입니다. 꼭 필요한 질문이 하나도 없으면 묻지 않고 바로 만듭니다. 새 질문의 이름이 `directives.json`에 없으면 답이 지침이 아니라 "글에 정확히 반영할 내용"(`$facts`)으로 들어갑니다.
+
+## `image.json`: 이미지를 만들 때 묻는 질문
+
+형식은 `interview.json`과 같습니다. `글_종류`에는 이미지 종류를 적고, 이름은 `lexicon/image_types.json`과 같아야 합니다. `*`는 목록에 없는 이미지, `이미지 수정`은 "이 사진 배경 바꿔줘"처럼 있는 이미지를 고치는 요청입니다. 모호한 표현의 뜻은 `lexicon/ambiguous_image.json`에 있으며, 색, 빛, 구도, 재질처럼 눈에 보이는 말로 적습니다.
+
+## `style.json`: 문체 기준
+
+AI가 쓰는 딱딱한 한국어를 막는 기준입니다. 질문 없이 글 생성과 원문 수정에 모두 들어갑니다.
+
+| 항목 | 뜻 |
+| --- | --- |
+| `쓰지_않는_때` | 지시나 정한 조건에 이 말이 있으면 문체 기준을 통째로 뺀다 |
+| `기준` | `넣는_글`이 있으면 그 글에만, `빼는_글`이 있으면 그 글을 빼고 넣는다. `빼는_때`에 맞는 조건을 골랐으면 부딪히므로 뺀다. 예: "조심스럽게"를 골랐으면 "돌려 말하지 않습니다"를 뺀다 |
+| `보기` | 글 종류에 맞는 딱딱한 문장과 자연스러운 문장 한 쌍. 평가 문항에 나오는 문장은 쓰지 않는다 |
 
 ## `lexicon/`: 한국어 표현 사전
 
@@ -56,17 +72,26 @@
 | `$output` | 출력 형식 지침. AI마다 권장 위치가 달라 따로 둔다 |
 | `$examples` | `slots/`의 `예시` 가운데 정해진 조건에 맞는 것 |
 | `$definitions` | 모호한 표현과 정해진 뜻 |
+| `$style` | `style.json`에서 고른 문체 기준과 보기 |
 | `$instruction`, `$document` | 모호한 표현을 고친 지시문, 원본 문서 |
 
 공식 가이드에서 가져온 구조입니다(2026-12-30 확인). 순서는 `tests/pipeline/test_templates.py`가 확인합니다.
 
 | AI | 가이드의 권장 사항 | 템플릿에 반영한 것 |
 | --- | --- | --- |
-| [Claude](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices) | 내용마다 XML 태그로 구분, 긴 자료는 위에 두고 요청은 끝에, 예시 3~5개를 `<example>`로, 지시의 이유 설명 | 문서 → 예시 → 요청 → 원칙 → 지침 → 출력 형식 |
-| [ChatGPT](https://developers.openai.com/api/docs/guides/prompt-engineering) | 정체성 → 지침 → 예시 → 맥락 순서, 제목은 마크다운, 자료는 XML 태그. [추론 모델](https://developers.openai.com/api/docs/guides/reasoning#advice-on-prompting)은 예시 없이 시작 | 역할 → 지침(원칙, 출력 형식) → 맥락(요청, 문서). 예시는 넣지 않음 |
-| [Gemini](https://aistudio.google.com/docs/prompting-strategies) | 역할, 제약, 출력 형식은 맨 앞, 자료를 먼저 주고 요청은 맨 끝, 자료 뒤에 연결 문장, 모호한 용어 정의, 예시 포함, 한 가지 구분 방식만 사용 | 역할 → 원칙 → 출력 형식 → 예시 → 문서 → 연결 문장 → 용어 정의 → 요청 → 지침. XML 태그만 사용 |
+| [Claude](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices) | 내용마다 XML 태그로 구분, 긴 자료는 위에 두고 요청은 끝에, 예시 3~5개를 `<example>`로, 지시의 이유 설명 | 문서 → 예시 → 요청 → 원칙 → 지침 → 문체 → 출력 형식 |
+| [ChatGPT](https://developers.openai.com/api/docs/guides/prompt-engineering) | 정체성 → 지침 → 예시 → 맥락 순서, 제목은 마크다운, 자료는 XML 태그. [추론 모델](https://developers.openai.com/api/docs/guides/reasoning#advice-on-prompting)은 예시 없이 시작 | 역할 → 지침(원칙, 문체, 출력 형식) → 맥락(요청, 문서). 예시는 넣지 않음 |
+| [Gemini](https://aistudio.google.com/docs/prompting-strategies) | 역할, 제약, 출력 형식은 맨 앞, 자료를 먼저 주고 요청은 맨 끝, 자료 뒤에 연결 문장, 모호한 용어 정의, 예시 포함, 한 가지 구분 방식만 사용 | 역할 → 원칙 → 문체 → 출력 형식 → 예시 → 문서 → 연결 문장 → 용어 정의 → 요청 → 지침. XML 태그만 사용 |
 
 가이드는 역할을 시스템 메시지에 두라고도 하지만, 이 도구는 채팅창에 붙여넣으므로 메시지 하나에 모두 넣습니다.
+
+이미지용(`templates/image/`)은 이미지 가이드를 따릅니다(2026-12-31 확인). 순서는 `tests/pipeline/test_image.py`가 확인합니다.
+
+| AI | 가이드의 권장 사항 | 템플릿에 반영한 것 |
+| --- | --- | --- |
+| [ChatGPT](https://developers.openai.com/api/docs/guides/image-prompting.md) | 용도와 결과를 먼저 밝힘, 장면 → 대상 → 세부 → 제약 순서, 넣을 글자는 따옴표로, 수정할 때는 바꿀 것과 유지할 것을 나눔 | 요청 → 바꿀 것 → 그대로 둘 것 → 용도 → 장면 → 대상 → 세부 → 글자 → 제약 |
+| [Gemini](https://ai.google.dev/gemini-api/docs/image-generation) | 용도를 밝힘, [대상 → 행동 → 장소 → 구도 → 스타일](https://cloud.google.com/blog/products/ai-machine-learning/ultimate-prompting-guide-for-nano-banana-2026), "없음"보다 있는 모습으로 씀 | 요청 → 용도 → 대상 → 장소 → 구도와 스타일 → 글자 → 제약 |
+| Claude | [사진이나 일러스트는 만들지 못함](https://support.claude.com/en/articles/9002504-can-claude-produce-images) | SVG 코드로 그리게 하고, 결과 화면에서 한계를 알림 |
 
 ## `judge.md`: 답변 검사에서 LLM에 보내는 설명
 

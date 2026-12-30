@@ -49,7 +49,7 @@ def check_answer(request: AnswerCheckRequest) -> AnswerCheck:
     document, answer = _plain(request.document), _plain(request.answer)
     findings = [
         *_numbers(document, answer, request.task_type),
-        *_length(document, answer, request.conditions.get("분량")),
+        *_length(document, answer, _wanted_length(request.conditions)),
         *_endings(document, answer, request.conditions.get("말투")),
     ]
     return AnswerCheck(
@@ -159,6 +159,14 @@ def _numbers(document: str, answer: str, task_type: str | None) -> list[AnswerFi
 
 
 # --- 분량 ---
+
+_SUBMISSION_LENGTH = re.compile(r"\d[\d,]*\s*자(?:\s*(?:이내|이하|이상|내외|정도))?(?![가-힣])")
+
+
+def _wanted_length(conditions: dict[str, str]) -> str | None:
+    """직접 적은 제출 조건에 글자 수가 있으면 그것도 확인한다. 예: "700자 이내, 참고문헌 포함"."""
+    written = _SUBMISSION_LENGTH.search(conditions.get("제출 조건", ""))
+    return written.group() if written else conditions.get("분량")
 
 
 def _length(document: str, answer: str, condition: str | None) -> list[AnswerFinding]:

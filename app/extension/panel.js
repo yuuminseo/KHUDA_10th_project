@@ -10,6 +10,7 @@ const SOURCES = {
 const STYLE = `
 :host { all: initial; --accent: #1f5fbf; --accent-dark: #194f9f; --accent-soft: #eaf0f8; }
 :host([data-mode=revise]) { --accent: #1c6b4f; --accent-dark: #155540; --accent-soft: #e6f2ed; }
+:host([data-mode=image]) { --accent: #9a3b6e; --accent-dark: #7f2f5a; --accent-soft: #f7eaf1; }
 * { box-sizing: border-box; font-family: "Pretendard", "Malgun Gothic", system-ui, sans-serif; }
 [hidden] { display: none !important; }
 button { cursor: pointer; font-size: 14px; border-radius: 8px; border: 1px solid #cbd2dc; background: #fff; color: #1d2733; padding: 9px 12px; }
@@ -34,14 +35,20 @@ textarea.short { flex: 0 0 auto; }
 nav { display: flex; gap: 4px; padding: 8px 12px; border-bottom: 1px solid #e4e8ee; }
 nav button { flex: 1; border-color: transparent; padding: 6px 10px; }
 nav button[aria-pressed=true] { background: var(--accent-soft); font-weight: 600; }
+nav.modes { padding: 10px 12px; }
+nav.modes button { border-color: #cbd2dc; }
+nav.modes button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff; }
 label { display: flex; gap: 8px; align-items: center; }
 .row { display: flex; gap: 8px; }
 .row > .primary, .row > input { flex: 1; }
 .actions { position: sticky; bottom: -16px; margin: 0 -16px -16px; padding: 12px 16px; background: #fff; border-top: 1px solid #e4e8ee; display: flex; flex-direction: column; gap: 8px; }
 .options { display: flex; flex-direction: column; gap: 8px; }
 .options button { text-align: left; }
+.targets { flex-direction: row; }
+.targets button { flex: 1; text-align: center; }
 .options button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
 .question { font-size: 17px; }
+blockquote { margin: 0; padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--accent-soft); font-size: 13px; overflow-wrap: anywhere; }
 progress { width: 100%; height: 6px; accent-color: var(--accent); }
 .answered li { border: 0; padding: 0; }
 .answered button { width: 100%; display: flex; gap: 8px; text-align: left; border-color: transparent; padding: 6px 8px; font-size: 13px; }
@@ -76,23 +83,37 @@ for (const type of ["keydown", "keypress", "keyup", "paste", "copy", "cut"]) {
 }
 
 const main = el("main");
-const TITLES = { generate: "글 생성", revise: "원문 수정" };
-const EXAMPLES = ["동아리 회의 일정 잡는 메일 써줘", "교수님께 과제 기한 연장 부탁하는 메일 써줘", "친구 결혼식 축사 써줘"];
-const title = el("h2");
-const other = el("button", { onclick: () => go(mode === "generate" ? "revise" : "generate") });
+const MODES = { revise: "✎ 원문 수정", generate: "✦ 글 생성", image: "▣ 이미지 생성" };
+// 원본 문서 없이 한 줄로 시작하는 두 기능의 첫 화면
+const START = {
+  generate: {
+    title: "어떤 글을 쓸까요?",
+    guide: "한 줄로 적어도 됩니다. 날짜, 분위기, 분량처럼 빠진 것은 다음 화면에서 하나씩 묻습니다.",
+    examples: ["동아리 회의 일정 잡는 메일 써줘", "교수님께 과제 기한 연장 부탁하는 메일 써줘", "친구 결혼식 축사 써줘"],
+  },
+  image: {
+    title: "어떤 이미지를 만들까요?",
+    guide: "그림, 사진, 포스터, 로고 등 무엇이든 됩니다. 그림체, 구도, 넣을 글자처럼 빠진 것은 다음 화면에서 묻습니다.",
+    examples: ["동아리 홍보 포스터 예쁘게 만들어줘", "카페에서 공부하는 대학생 그림 감성적으로 그려줘", "이 사진 배경을 바다로 바꿔줘"],
+  },
+};
+const SITES_FOR_IMAGE = { gpt: ["ChatGPT", "https://chatgpt.com/"], gemini: ["Gemini", "https://gemini.google.com/app"] };
+const modeButtons = Object.entries(MODES).map(([value, textContent]) =>
+  el("button", { textContent, value, onclick: () => go(value) }),
+);
 const reviseTab = el("button", { textContent: "프롬프트 만들기", onclick: () => showRevise() });
 const checkTab = el("button", { textContent: "답변 검사", onclick: () => showCheckInput() });
 const tabs = el("nav", {}, reviseTab, checkTab);
 const launch = el(
   "div",
   { className: "launch" },
-  el("button", { textContent: "✦ 글 생성", onclick: () => open("generate") }),
-  el("button", { textContent: "✎ 원문 수정", onclick: () => open("revise") }),
+  ...Object.entries(MODES).map(([value, textContent]) => el("button", { textContent, onclick: () => open(value) })),
 );
 const panel = el(
   "section",
   { className: "panel", hidden: true, ariaLabel: "PromptFit" },
-  el("header", {}, title, other, el("button", { textContent: "닫기", onclick: close })),
+  el("header", {}, el("h2", { textContent: "PromptFit" }), el("button", { textContent: "닫기", onclick: close })),
+  el("nav", { className: "modes", ariaLabel: "기능" }, ...modeButtons),
   tabs,
   main,
 );
@@ -100,7 +121,8 @@ panel.addEventListener("keydown", (event) => event.key === "Escape" && close());
 root.append(launch, panel);
 
 let mode = "generate";
-let topic = ""; // 글 생성: 어떤 글을 쓸지
+const topics = { generate: "", image: "" }; // 어떤 글이나 이미지를 만들지
+let imageTarget = composer.target === "claude" ? "gpt" : composer.target; // Claude는 이미지를 만들지 못한다.
 let source = { document: "", instruction: "" }; // 원문 수정: 고칠 글과 지시문
 let answers = {}; // 질문에 답한 값
 let asked = ""; // 이 답을 받은 요청. 요청이 바뀌면 앞 글의 날짜나 장소가 섞이지 않게 답을 비운다.
@@ -112,6 +134,9 @@ let check = { document: "", answer: "" };
 const newChat = crypto.randomUUID();
 const OFFLINE =
   "PromptFit 서버가 꺼져 있습니다. 프로젝트 폴더의 터미널에서 uv run python -m promptfit.server 를 실행해 주세요.";
+
+const looksLikeImage = (text) =>
+  /그려\s?(?:줘|주)|(?:그림|이미지|일러스트|포스터|로고|아이콘|캐릭터|썸네일)[을를]?\s*(?:\S+\s){0,2}(?:만들|생성|디자인)/.test(text);
 
 /** 문단이 나뉘거나 긴 글이면 고칠 문서가 들어 있다고 본다. */
 const looksLikeDocument = (text) => /\n\s*\S/.test(text) || text.length > 200;
@@ -129,12 +154,13 @@ function open(wanted = null) {
   launch.hidden = true;
   // 프롬프트를 넣은 뒤 새 답변이 나왔으면 바로 검사할 수 있게 연다.
   const answer = composer.readAnswer();
-  if (wanted !== "generate" && made?.document && answer && answer !== made.previousAnswer) {
+  if ((!wanted || wanted === "revise") && made?.document && answer && answer !== made.previousAnswer) {
     setMode("revise");
     return showCheckInput();
   }
   const text = newText();
-  go(wanted ?? (text ? (looksLikeDocument(text) ? "revise" : "generate") : mode));
+  const guess = looksLikeDocument(text) ? "revise" : looksLikeImage(text) ? "image" : "generate";
+  go(wanted ?? (text ? guess : mode));
 }
 
 function close() {
@@ -146,9 +172,8 @@ function close() {
 function setMode(value) {
   mode = value;
   host.dataset.mode = mode;
-  title.textContent = TITLES[mode];
-  other.textContent = `${TITLES[mode === "generate" ? "revise" : "generate"]}으로`;
-  tabs.hidden = mode === "generate";
+  for (const button of modeButtons) button.ariaPressed = String(button.value === mode);
+  tabs.hidden = mode !== "revise";
 }
 
 /** 기능의 첫 화면을 열고, 입력창에 새로 쓴 글이 있으면 알맞은 칸에 담는다. */
@@ -157,10 +182,10 @@ function go(value) {
   const text = newText();
   if (mode === "revise") return text ? fillRevise(text) : showRevise();
   if (text && !looksLikeDocument(text)) {
-    topic = text;
+    topics[mode] = text;
     taken = text;
   }
-  showGenerate();
+  showTopic();
 }
 
 async function fillRevise(text) {
@@ -195,14 +220,14 @@ function show(...children) {
 
 const alertBox = (text) => text && el("p", { className: "warn", role: "alert", textContent: text });
 
-/** 처음 화면. 두 기능의 첫 화면은 따로 있다. */
-const showStart = (warning = null) => (mode === "generate" ? showGenerate(warning) : showRevise(warning));
+/** 고른 기능의 첫 화면. */
+const showStart = (warning = null) => (mode === "revise" ? showRevise(warning) : showTopic(warning));
 
 function run() {
   const fields =
-    mode === "generate"
-      ? { instruction: topic.trim() }
-      : { instruction: source.instruction.trim(), document: source.document.trim() };
+    mode === "revise"
+      ? { instruction: source.instruction.trim(), document: source.document.trim() }
+      : { instruction: topics[mode].trim() };
   const wanted = JSON.stringify([mode, fields]);
   if (wanted !== asked) answers = {};
   asked = wanted;
@@ -210,7 +235,7 @@ function run() {
     request: {
       user_id: "local",
       conversation_id: conversationId(),
-      target_model: composer.target,
+      target_model: mode === "image" ? imageTarget : composer.target,
       mode,
       ...fields,
     },
@@ -218,44 +243,65 @@ function run() {
   });
 }
 
-// --- 글 생성 ---
+// --- 글 생성, 이미지 생성 ---
 
-function showGenerate(warning = null) {
+function showTopic(warning = null) {
   job += 1;
+  const { title, guide, examples } = START[mode];
   const input = el("textarea", {
     className: "short",
     rows: 4,
-    value: topic,
-    ariaLabel: "어떤 글을 쓸까요?",
-    placeholder: `예) ${EXAMPLES[0]}`,
+    value: topics[mode],
+    ariaLabel: title,
+    placeholder: `예) ${examples[0]}`,
     oninput: () => {
-      topic = input.value;
-      start.disabled = !topic.trim();
+      topics[mode] = input.value;
+      start.disabled = !input.value.trim();
     },
   });
-  const start = el("button", { className: "primary", textContent: "다음", disabled: !topic.trim(), onclick: run });
+  const start = el("button", { className: "primary", textContent: "다음", disabled: !topics[mode].trim(), onclick: run });
   const pick = (example) => {
-    topic = input.value = example;
+    topics[mode] = input.value = example;
     start.disabled = false;
     input.focus();
   };
   show(
     alertBox(warning),
-    el("h3", { className: "question", textContent: "어떤 글을 쓸까요?" }),
-    el("p", {
-      className: "muted",
-      textContent: "한 줄로 적어도 됩니다. 날짜, 분위기, 분량처럼 빠진 것은 다음 화면에서 하나씩 묻습니다.",
-    }),
+    el("h3", { className: "question", textContent: title }),
+    el("p", { className: "muted", textContent: guide }),
     input,
+    ...(mode === "image" && composer.target === "claude" ? imageTargets() : []),
     start,
     el("p", { className: "muted", textContent: "예시로 시작하기" }),
     el(
       "div",
       { className: "options" },
-      ...EXAMPLES.map((example) => el("button", { textContent: example, onclick: () => pick(example) })),
+      ...examples.map((example) => el("button", { textContent: example, onclick: () => pick(example) })),
     ),
   );
   input.focus();
+}
+
+/** Claude에서는 이미지를 어디에서 만들지 고른다. */
+function imageTargets() {
+  const names = { gpt: "ChatGPT", gemini: "Gemini", claude: "Claude (단순한 도안)" };
+  const buttons = Object.entries(names).map(([value, textContent]) =>
+    el("button", {
+      textContent,
+      ariaPressed: String(value === imageTarget),
+      onclick: () => {
+        imageTarget = value;
+        for (const button of buttons) button.ariaPressed = String(button.textContent === textContent);
+      },
+    }),
+  );
+  return [
+    el("p", {
+      className: "muted",
+      textContent: "Claude는 사진이나 세밀한 그림을 만들지 못합니다. 프롬프트를 어디에 쓸지 골라 주세요.",
+    }),
+    el("div", { className: "row options targets" }, ...buttons),
+  ];
 }
 
 // --- 원문 수정 ---
@@ -329,16 +375,19 @@ async function request(path, body) {
 function showQuestion(pending, step = 0) {
   job += 1;
   const questions = [pending.question, ...pending.more_questions];
-  const { slot, text, options, example, multiline } = questions[step];
+  const { slot, text, options, example, multiline, quote, final_options: finals } = questions[step];
   const last = step === questions.length - 1;
   const finish = () => {
-    const given = questions.filter((q) => answers[q.slot]).map((q) => ({ slot: q.slot, value: answers[q.slot] }));
+    // "맞춤법만"처럼 끝내는 답을 골랐으면 전에 답해 둔 다른 조건은 보내지 않는다.
+    const closing = questions.filter((q) => q.final_options.includes(answers[q.slot]));
+    const given = (closing.length ? closing : questions)
+      .filter((q) => answers[q.slot]).map((q) => ({ slot: q.slot, value: answers[q.slot] }));
     request("/resume", { pending, answers: given, use_llm: useLlm });
   };
   const move = () => (last ? finish() : showQuestion(pending, step + 1));
   const answer = (value) => {
     answers[slot] = value.trim();
-    move();
+    finals.includes(answers[slot]) ? finish() : move();
   };
   const current = answers[slot] ?? "";
   const choices = el(
@@ -370,6 +419,7 @@ function showQuestion(pending, step = 0) {
     questions.length > 1 ? el("p", { className: "muted", textContent: `질문 ${step + 1} / ${questions.length}` }) : null,
     questions.length > 1 ? el("progress", { max: questions.length, value: step + 1, ariaLabel: "질문 진행" }) : null,
     el("h3", { className: "question", textContent: text }),
+    quote ? el("blockquote", { textContent: quote, ariaLabel: "원본 문장" }) : null,
     choices,
     input,
     el(
@@ -425,7 +475,18 @@ function showResult(result, pending = null) {
       return document.execCommand("copy");
     }
   };
-  const insert = el("button", {
+  // 다른 사이트에서 쓸 프롬프트는 이 입력창에 넣지 않고 복사한 뒤 그 사이트를 연다.
+  const elsewhere = result.request.target_model !== composer.target && SITES_FOR_IMAGE[result.request.target_model];
+  const leave = elsewhere && el("button", {
+    className: "primary",
+    textContent: `복사하고 ${elsewhere[0]} 열기`,
+    onclick: async () => {
+      if (!(await copy())) return (status.textContent = "복사하지 못했습니다. 최적화 프롬프트를 직접 복사해 주세요.");
+      status.textContent = `복사했습니다. ${elsewhere[0]} 입력창에 붙여넣어 주세요.`;
+      window.open(elsewhere[1], "_blank", "noopener");
+    },
+  });
+  const insert = leave || el("button", {
     className: "primary",
     textContent: "입력창에 넣기",
     onclick: async () => {
@@ -467,7 +528,9 @@ function showResult(result, pending = null) {
     el("p", {
       className: "muted",
       textContent:
-        result.request.mode === "generate"
+        result.request.mode === "image"
+          ? "이미지 생성"
+          : result.request.mode === "generate"
           ? `글 생성${documentLength ? ` · 참고 자료 ${documentLength.toLocaleString()}자` : ""}`
           : `${result.task_type} · 원본 문서 ${documentLength ? `${documentLength.toLocaleString()}자` : "없음"}`,
     }),
