@@ -5,13 +5,18 @@
 $task
 $directives
 
-# 원칙
+## 원칙
 $principles
 
-# 사용자의 요청 (위 지침에 빠진 내용이 있을 때만 참고)
-"$instruction"
+## 출력 형식
+$output
 
-# 원본 문서
-"""
+# 맥락
+사용자의 요청입니다. 위 지침에 빠진 내용이 있을 때만 참고합니다.
+<user_request>
+$instruction
+</user_request>
+
+<document>
 $document
-"""
+</document>

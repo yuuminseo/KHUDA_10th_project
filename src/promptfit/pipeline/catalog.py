@@ -40,6 +40,15 @@ class SlotSpec(_Resource):
         return self.defaults.get(document_type or "*", self.defaults.get("*"))
 
 
+class Example(_Resource):
+    """조건이 이 값으로 정해졌을 때만 보여주는 예시."""
+
+    slot: str = Field(alias="조건")
+    value: str = Field(alias="값")
+    source: str = Field(alias="원문")
+    result: str = Field(alias="결과")
+
+
 class TaskSpec(_Resource):
     task_type: str = Field(alias="작업_유형")
     pattern: re.Pattern[str] = Field(alias="구분_패턴")
@@ -48,6 +57,7 @@ class TaskSpec(_Resource):
     instruction: str = Field(alias="작업_지시")
     principles: tuple[str, ...] = Field(alias="원칙")
     slots: tuple[SlotSpec, ...] = Field(alias="조건")
+    examples: tuple[Example, ...] = Field(alias="예시", default=())
 
     @property
     def slot_names(self) -> tuple[str, ...]:

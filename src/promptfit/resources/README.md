@@ -16,6 +16,7 @@
 | `기본값` | 문서 유형별 안전한 기본값. `*`는 나머지 모든 유형 |
 | `추정_제외_패턴` | 지시나 고른 뜻에 이 말이 있으면, 기본값이나 원본 글로 추정한 값을 쓰지 않는다. 예: "군더더기 없이"를 골랐으면 분량을 원문에 맞추지 않는다 |
 | `원문에서_추정` | `true`면 원본 문서의 말투를 값으로 쓴다 |
+| `예시` | `조건`이 `값`으로 정해졌을 때 보여줄 `원문`과 `결과`. Claude와 Gemini 템플릿에만 들어간다. 평가 문항에 나오는 문장은 쓰지 않는다 |
 
 모호한 표현의 뜻을 가장 먼저 묻고, 그다음은 조건을 적은 순서대로입니다.
 
@@ -32,4 +33,23 @@
 
 ## `templates/`: 타겟 AI별 템플릿
 
-빈 줄로 나뉜 블록 단위로 처리하며, 값이 없는 변수가 들어 있는 블록은 통째로 빠집니다. 변수는 `$role`(역할), `$task`(작업 지시), `$directives`(지침 문장), `$principles`(원칙), `$instruction`(사용자가 쓴 지시문 원문), `$document`(원본 문서)입니다.
+빈 줄로 나뉜 블록 단위로 처리하며, 값이 없는 변수가 들어 있는 블록은 통째로 빠집니다.
+
+| 변수 | 내용 |
+| --- | --- |
+| `$role`, `$task`, `$principles` | 작업 유형별 역할, 작업 지시, 원칙 |
+| `$directives` | 조건과 표현의 뜻을 바꾼 지침 문장 |
+| `$output` | 출력 형식 지침. AI마다 권장 위치가 달라 따로 둔다 |
+| `$examples` | `slots/`의 `예시` 가운데 정해진 조건에 맞는 것 |
+| `$definitions` | 모호한 표현과 정해진 뜻 |
+| `$instruction`, `$document` | 모호한 표현을 고친 지시문, 원본 문서 |
+
+공식 가이드에서 가져온 구조입니다(2026-12-30 확인). 순서는 `tests/pipeline/test_templates.py`가 확인합니다.
+
+| AI | 가이드의 권장 사항 | 템플릿에 반영한 것 |
+| --- | --- | --- |
+| [Claude](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices) | 내용마다 XML 태그로 구분, 긴 자료는 위에 두고 요청은 끝에, 예시 3~5개를 `<example>`로, 지시의 이유 설명 | 문서 → 예시 → 요청 → 원칙 → 지침 → 출력 형식 |
+| [ChatGPT](https://developers.openai.com/api/docs/guides/prompt-engineering) | 정체성 → 지침 → 예시 → 맥락 순서, 제목은 마크다운, 자료는 XML 태그. [추론 모델](https://developers.openai.com/api/docs/guides/reasoning#advice-on-prompting)은 예시 없이 시작 | 역할 → 지침(원칙, 출력 형식) → 맥락(요청, 문서). 예시는 넣지 않음 |
+| [Gemini](https://aistudio.google.com/docs/prompting-strategies) | 역할, 제약, 출력 형식은 맨 앞, 자료를 먼저 주고 요청은 맨 끝, 자료 뒤에 연결 문장, 모호한 용어 정의, 예시 포함, 한 가지 구분 방식만 사용 | 역할 → 원칙 → 출력 형식 → 예시 → 문서 → 연결 문장 → 용어 정의 → 요청 → 지침. XML 태그만 사용 |
+
+가이드는 역할을 시스템 메시지에 두라고도 하지만, 이 도구는 채팅창에 붙여넣으므로 메시지 하나에 모두 넣습니다.
