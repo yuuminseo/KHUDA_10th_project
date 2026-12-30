@@ -1,0 +1,118 @@
+"""resources/의 조건 목록, 표현 사전, 템플릿을 읽고 형식을 검사한다."""
+
+import re
+from enum import StrEnum
+from functools import cache
+from importlib.resources import files
+from typing import Self
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+
+from ..contracts.pipeline import TargetModel
+
+
+class Impact(StrEnum):
+    HIGH = "높음"
+    LOW = "낮음"
+
+
+class _Resource(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class SlotSpec(_Resource):
+    name: str = Field(alias="이름")
+    impact: Impact = Field(alias="영향도")
+    required: bool = Field(alias="필수", default=False)
+    question: str | None = Field(alias="질문", default=None)
+    options: tuple[str, ...] = Field(alias="선택지", default=())
+    defaults: dict[str, str] = Field(alias="기본값", default_factory=dict)
+    default_unless: re.Pattern[str] | None = Field(alias="기본값_제외_패턴", default=None)
+    from_document: bool = Field(alias="원문에서_추정", default=False)
+
+    @model_validator(mode="after")
+    def _high_impact_needs_question(self) -> Self:
+        if self.impact is Impact.HIGH and self.question is None:
+            raise ValueError(f"영향도가 높은 조건에는 질문이 필요합니다: {self.name}")
+        return self
+
+    def default_for(self, document_type: str | None, instruction: str) -> str | None:
+        if self.default_unless and self.default_unless.search(instruction):
+            return None
+        return self.defaults.get(document_type or "*", self.defaults.get("*"))
+
+
+class TaskSpec(_Resource):
+    task_type: str = Field(alias="작업_유형")
+    pattern: re.Pattern[str] = Field(alias="구분_패턴")
+    unsure_pattern: re.Pattern[str] | None = Field(alias="애매한_패턴", default=None)
+    role: str = Field(alias="역할")
+    instruction: str = Field(alias="작업_지시")
+    principles: tuple[str, ...] = Field(alias="원칙")
+    slots: tuple[SlotSpec, ...] = Field(alias="조건")
+
+    @property
+    def slot_names(self) -> tuple[str, ...]:
+        return tuple(spec.name for spec in self.slots)
+
+
+class AmbiguousExpression(_Resource):
+    expression: str = Field(alias="표현")
+    variants: tuple[str, ...] = Field(alias="변형", default=())
+    meanings: tuple[str, ...] = Field(alias="의미_후보", min_length=2)
+
+
+class ConditionRule(_Resource):
+    slot: str = Field(alias="조건")
+    pattern: re.Pattern[str] = Field(alias="패턴")
+    value: str | None = Field(alias="값", default=None)
+    tasks: tuple[str, ...] = Field(alias="작업", default=())
+
+
+def _read(path: str) -> str:
+    return (files("promptfit") / "resources" / path).read_text(encoding="utf-8")
+
+
+WRITING = "작성"
+PROOFREADING = "교정"
+
+
+@cache
+def tasks() -> dict[str, TaskSpec]:
+    """작업 유형 목록. 한 지시가 여러 유형에 맞으면 앞의 것을 고른다."""
+    names = ("writing", "summary", "tone", "proofreading")
+    specs = [TaskSpec.model_validate_json(_read(f"slots/{name}.json")) for name in names]
+    return {spec.task_type: spec for spec in specs}
+
+
+@cache
+def document_types() -> dict[str, tuple[str, ...]]:
+    return TypeAdapter(dict[str, tuple[str, ...]]).validate_json(
+        _read("lexicon/document_types.json")
+    )
+
+
+@cache
+def ambiguous_expressions() -> dict[str, AmbiguousExpression]:
+    items = TypeAdapter(list[AmbiguousExpression]).validate_json(_read("lexicon/ambiguous.json"))
+    return {item.expression: item for item in items}
+
+
+@cache
+def directives() -> dict[str, dict[str, str]]:
+    return TypeAdapter(dict[str, dict[str, str]]).validate_json(_read("lexicon/directives.json"))
+
+
+@cache
+def condition_rules() -> tuple[ConditionRule, ...]:
+    return TypeAdapter(tuple[ConditionRule, ...]).validate_json(_read("lexicon/conditions.json"))
+
+
+@cache
+def refine_guide() -> str:
+    return _read("refine.md")
+
+
+@cache
+def template(model: TargetModel) -> str:
+    return _read(f"templates/{model.value}.md")

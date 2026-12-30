@@ -1,0 +1,177 @@
+"""1단계. 입력 분석: 표현 사전과 규칙으로 요청과 원본 문서에서 작업 유형, 조건, 말투를 추출한다."""
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+
+from . import catalog
+from .expressions import find_expressions
+
+# "표로 하지 말고"처럼 부정된 조건은 추출하지 않는다.
+_NEGATED = re.compile(r"(?:으로|로|를|을)?\s*(?:는|은)?\s*(?:(?:하|쓰|만들|넣|정리하)지\s*(?:말|않|마)|말고|빼고|없이)")
+_TOPIC = re.compile(r"([^,.\n]{1,60}?)\s*(?:에\s*대(?:한(?!민국)|해서?|하여)|에\s*관(?:한|해서?|하여)|\s관련)")
+_TOPIC_LABEL = re.compile(r"주제(?:는|:)\s*([^,.\n]+)|([^,.\n]{1,60}?)(?:을|를)?\s*주제로")
+# 주제 앞에 붙은 다른 조건("교수님께 제출할", "A4 2장으로")을 잘라낸다.
+_BEFORE_TOPIC = re.compile(
+    r"^.*(?:(?<!함)께|에게|한테|(?:제출|발표|공유|보고|홍보|신청|지원)(?:할|용)"
+    r"|(?:과제|숙제|대상|목적)으?로|대상|\S*(?:인|는)데|\d\s*(?:장|쪽|페이지|자)\S*|까지)\s+"
+)
+_FILLER = re.compile(r"^(?:(?:이번|이|그|좀|그냥|나|내가|저는|혹시)\s+)+")
+
+# 원본 글이 있어도 이런 말과 함께 "써 줘"라고 하면 그 글을 자료로 삼아 새 글을 쓰는 요청이다.
+_AS_REFERENCE = re.compile(r"바탕으로|토대로|기반으로|참고|활용해|이용해|(?:자료|내용|글|메모|문서|회의록)으?로\s")
+# 어느 지시에나 나오는 말이라 따로 지침으로 만들 필요가 없다.
+_ROUTINE = re.compile(
+    r"(?:이|위|아래|다음|첨부한)\s*(?:글|문서|문장|내용|자료|메일|이메일|보고서|기획서|논문|에세이)\S*"
+    r"|(?:다듬|고쳐|고치|바꿔|바꾸|교정|수정|정리|요약|작성|써|만들|손봐|부탁|변경|변환|없애|봐)\S*"
+    r"|(?:해|하)?\s?(?:줘|주세요|줄래|주실|주시|주라)\S*"
+)
+_FILLERS = set("조금 이거 이것 이걸 거라 거야 건데 글을 문서 문서를 문장 문장을 보고서 보고서를 메일 메일을 다시 한번 그냥 혹시 있어 전체 전체적으로 전반적으로 그리고 제발".split())
+_REWRITE = re.compile(r"(?:다시|고쳐)\s*써")
+
+_TONES = {
+    "~습니다 체": re.compile(r"니다[.!?]"),
+    "~해요 체": re.compile(r"요[.!?]"),
+    "~다 체": re.compile(r"(?<!니)다[.!?]"),
+}
+
+
+@dataclass(frozen=True)
+class Analysis:
+    task_type: str
+    task_confidence: float
+    document_type: str | None
+    document_tone: str | None
+    explicit_slots: dict[str, str]
+    expressions: tuple[str, ...]
+
+
+def analyze(instruction: str, document: str | None = None) -> Analysis:
+    task_type, task_confidence = find_task(instruction, document is not None)
+    document_type = find_document_type(instruction) or (
+        find_document_type(_title(document)) if document else None
+    )
+    return Analysis(
+        task_type=task_type,
+        task_confidence=task_confidence,
+        document_type=document_type,
+        document_tone=_find_tone(document) if document else None,
+        explicit_slots=_find_conditions(instruction, task_type),
+        expressions=tuple(dict.fromkeys(f.expression for f in find_expressions(instruction))),
+    )
+
+
+def find_task(instruction: str, has_document: bool) -> tuple[str, float]:
+    """작업 유형과 신뢰도(분명하면 1, 아니면 0.5). 원본 글이 있으면 그 글을 고치는 요청으로 본다."""
+    writes = bool(catalog.tasks()[catalog.WRITING].pattern.search(instruction))
+    if has_document:
+        if writes and _is_new_text(instruction):
+            return catalog.WRITING, 1.0
+        return _find_editing(instruction) or (catalog.PROOFREADING, 0.5)
+    if writes:
+        return catalog.WRITING, 1.0
+    if editing := _find_editing(instruction):
+        return editing
+    return catalog.WRITING, 1.0 if find_document_type(instruction) else 0.5
+
+
+def mentions_task(instruction: str) -> bool:
+    return _find_editing(instruction) is not None or (
+        bool(catalog.tasks()[catalog.WRITING].pattern.search(instruction))
+    )
+
+
+def is_plain_writing(instruction: str) -> bool:
+    """다른 글을 고치거나 참고하라는 말 없이 "써 줘"라고만 한 요청."""
+    return (
+        bool(catalog.tasks()[catalog.WRITING].pattern.search(instruction))
+        and _find_editing(instruction) is None
+        and not _AS_REFERENCE.search(instruction)
+    )
+
+
+def _is_new_text(instruction: str) -> bool:
+    if _REWRITE.search(instruction):
+        return False
+    names = "|".join(re.escape(w) for words in catalog.document_types().values() for w in words)
+    new_document = rf"(?<!이 )(?<!위 )(?<!아래 )(?:{names}|초안)[을를]?\s*(?:하나\s*)?(?:작성|써)"
+    return any(re.search(p, instruction) for p in (_AS_REFERENCE, new_document, _TOPIC, _TOPIC_LABEL))
+
+
+def _find_editing(instruction: str) -> tuple[str, float] | None:
+    editing = [t for t in catalog.tasks().values() if t.task_type != catalog.WRITING]
+    for task in editing:
+        if task.pattern.search(instruction):
+            return task.task_type, 1.0
+    for task in editing:
+        if task.unsure_pattern and task.unsure_pattern.search(instruction):
+            return task.task_type, 0.5
+    return None
+
+
+def leftover(instruction: str, task_type: str, known: Iterable[str]) -> str:
+    """조건 규칙과 뜻이 정해진 표현(known)으로 처리한 말을 빼고 남은 말. 없으면 빈 문자열."""
+    known = set(known)
+    spans = [(f.start, f.end) for f in find_expressions(instruction) if f.expression in known]
+    names = catalog.tasks()[task_type].slot_names
+    for rule in catalog.condition_rules():
+        if rule.slot in names and (not rule.tasks or task_type in rule.tasks):
+            spans += [m.span() for m in rule.pattern.finditer(instruction)]
+    chars = list(instruction)
+    for start, end in spans:
+        # 조사와 어미까지 함께 지운다. 예: "맞춤법"만, "3줄"로
+        while end < len(chars) and "가" <= instruction[end] <= "힣":
+            end += 1
+        chars[start:end] = " " * (end - start)
+    words = re.findall(r"[가-힣A-Za-z0-9]+", _ROUTINE.sub(" ", "".join(chars)))
+    return " ".join(word for word in words if len(word) > 1 and word not in _FILLERS)
+
+
+def _title(document: str) -> str:
+    """첫 줄이 제목처럼 짧으면 제목으로 본다."""
+    first = document.strip().partition("\n")[0].strip()
+    return first if len(first) <= 40 and not re.search(r"[.!?,]$", first) else ""
+
+
+def find_document_type(instruction: str) -> str | None:
+    """가장 뒤에 나온 문서 이름을 고른다. 예: "논문을 바탕으로 보고서 써줘" -> 보고서."""
+    found = [
+        (instruction.rfind(word), name)
+        for name, words in catalog.document_types().items()
+        for word in words
+        if word in instruction
+    ]
+    return max(found)[1] if found else None
+
+
+def clean_topic(text: str) -> str:
+    return _FILLER.sub("", _BEFORE_TOPIC.sub("", text.strip())).strip()
+
+
+def _find_conditions(instruction: str, task_type: str) -> dict[str, str]:
+    slots: dict[str, str] = {}
+    names = catalog.tasks()[task_type].slot_names
+    for rule in catalog.condition_rules():
+        if rule.slot in slots or rule.slot not in names:
+            continue
+        if rule.tasks and task_type not in rule.tasks:
+            continue
+        for match in rule.pattern.finditer(instruction):
+            if _NEGATED.match(instruction, match.end()):
+                continue
+            value = rule.value or (match.group(1) if rule.pattern.groups else match.group())
+            if value.strip():
+                slots[rule.slot] = value.strip()
+                break
+    if "주제" not in names:
+        return slots
+    if match := _TOPIC_LABEL.search(instruction) or _TOPIC.search(instruction):
+        if topic := clean_topic(next(filter(None, match.groups()))):
+            slots["주제"] = topic
+    return slots
+
+
+def _find_tone(document: str) -> str | None:
+    counts = {tone: len(pattern.findall(document)) for tone, pattern in _TONES.items()}
+    tone = max(counts, key=counts.__getitem__)
+    return tone if counts[tone] else None

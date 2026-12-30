@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "PromptFit",
+  "version": "0.1.0",
+  "description": "문서와 지시문을 최적화된 프롬프트로 바꿔 줍니다.",
+  "minimum_chrome_version": "116",
+  "host_permissions": ["http://127.0.0.1:8765/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "PromptFit 열기" },
+  "content_scripts": [
+    {
+      "matches": ["https://claude.ai/*", "https://chatgpt.com/*", "https://gemini.google.com/*"],
+      "js": ["composer.js", "panel.js"]
+    }
+  ]
+}

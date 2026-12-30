@@ -1,0 +1,37 @@
+# 파트 간 데이터 형식 (초안)
+
+정의는 `src/promptfit/contracts/`에 있고, 채워진 예시는 `tests/contracts/test_contracts.py`에 있습니다. 바꾸기 전에 전원에게 공유하세요.
+
+## 파트별로 볼 것
+
+| 파트 | 구현하는 것 | 사용하는 것 |
+| --- | --- | --- |
+| 메모리 | `MemoryStore` (`search`, `save`) | `MemoryQuery`, `MemoryDraft` |
+| 파이프라인 | `Pipeline` (`run`, `resume`) | `MemoryStore` |
+| 평가 | | `Pipeline`, `Completed.decisions` |
+| 모델 학습 | | `IntentInput` → `IntentPrediction` |
+
+메모리의 수정·삭제처럼 파이프라인이 쓰지 않는 기능은 메모리 파트가 자유롭게 정합니다.
+
+## 실행 흐름
+
+```python
+result = pipeline.run(request)
+if result.status == "needs_answer":
+    result = pipeline.resume(result, Answer(slot=result.question.slot, value="문장 표현 개선"))
+```
+
+## 정해 둔 규칙
+
+- 원본 문서와 지시문은 `instruction` 하나에 함께 넣어도 되고, 화면에서 따로 받았다면 `document`에 나눠 넣어도 됩니다. 함께 넣으면 파이프라인이 나누며, 나눈 결과는 `result.request`에 있습니다.
+- 질문은 한 번에 하나만 합니다. 값을 모르지만 묻지 않는 조건은 `unresolved_slots`에 넣고 화면에 빈칸으로 표시합니다.
+- 선택지가 없는 질문(`options`가 빈 값)은 주제처럼 직접 입력받는 질문입니다.
+- 슬롯 이름은 `resources/slots/`의 조건 이름입니다. 모호한 표현의 뜻은 표현마다 `표현:깔끔하게` 같은 슬롯 하나로 다룹니다.
+- 메모리나 기본값만 근거인 값은 `infer`입니다. `confirm`에는 요청, 원본 글, 사용자 답변 중 하나의 근거가 필요합니다.
+- 모든 `confirm`과 `infer`에는 근거(`evidence`)를 남깁니다. 메모리가 근거면 `memory_id`로 원문을 찾을 수 있습니다.
+- 사용자가 확인하지 않은 메모리(`user_confirmed=False`)는 후보로만 취급합니다.
+- `use_memory=False`면 메모리를 검색하지도 저장하지도 않습니다. 대화별 끄기와 "메모리 없이 보완한 방식" 평가에 함께 씁니다.
+
+## 정할 것
+
+1. **확인 화면에서 값 수정:** 완성된 뒤 사용자가 조건을 고치고 프롬프트를 다시 만드는 기능은 아직 `Pipeline`에 없습니다. 화면 형태가 정해지면 추가합니다.

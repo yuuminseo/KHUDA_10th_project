@@ -31,3 +31,10 @@ desktop.ini
 
 # Claude Code (personal settings)
 .claude/settings.local.json
+
+# 데이터, 학습 결과물, 사용자 메모리 (공개 레포이므로 커밋 금지)
+/data/*
+!/data/README.md
+/models/
+*.db
+*.sqlite3

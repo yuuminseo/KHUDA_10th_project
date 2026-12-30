@@ -1,22 +1,64 @@
-# KHUDA 10th Project
+# PromptFit
 
-KHUDA 10기 프로젝트 레포지토리입니다.
+사용자 메모리를 바탕으로 모호한 요청에서 **추론할 정보**와 **직접 질문할 정보**를 구분해, 원본 문서를 의도대로 고치는 프롬프트를 만들어 주는 도구입니다. 한국어 문서 작업이 많지만 AI 사용이 익숙하지 않은 사용자를 대상으로 합니다. (KHUDA 10기 프로젝트)
 
-## 프로젝트 소개
+## 폴더 구조
 
-<!-- TODO: 주제, 해결하려는 문제, 기대 결과 -->
+```text
+src/promptfit/
+├── contracts/     파트 간 데이터 형식과 인터페이스 (공동)
+├── pipeline/      요청 → 최적화 프롬프트 6단계 (파이프라인 파트)
+├── memory/        사용자 메모리 저장과 검색 (메모리 파트)
+├── evaluation/    비교 실험과 지표 (평가 파트)
+└── resources/     표현 사전, 조건 목록, AI별 템플릿
+app/               확인 화면
+training/          의도 판단 모델 학습
+data/              데이터 (커밋되지 않음)
+tests/             파트별 테스트
+docs/              설계 문서
+```
 
-## 팀원
-
-| 이름 | 역할 | GitHub |
-| --- | --- | --- |
-|  |  |  |
+파이프라인 흐름, 담당 영역, 의존 규칙은 [docs/architecture.md](docs/architecture.md)에 있습니다.
 
 ## 시작하기
+
+Python 3.11 이상과 [uv](https://docs.astral.sh/uv/)가 필요합니다.
 
 ```bash
 git clone https://github.com/yuuminseo/KHUDA_10th_project.git
 cd KHUDA_10th_project
+uv sync
+uv run python -m pytest
 ```
 
-<!-- TODO: 기술 스택이 정해지면 설치 및 실행 방법 추가 -->
+Claude, ChatGPT, Gemini 웹사이트에서 쓰는 크롬 확장 프로그램은 [app/README.md](app/README.md)를 따라 설치합니다.
+
+터미널에서도 직접 써 볼 수 있습니다.
+
+```bash
+uv run python -m promptfit --target claude
+```
+
+원본 문서와 지시문을 한 번에 붙여넣고, 다음 줄에 `끝`을 입력합니다.
+
+```text
+기후 변화의 영향
+
+지구 평균 기온은 계속 오르고 있다. ...
+
+이 보고서 좀 자연스럽게 다듬어 줘
+끝
+```
+
+`--target`은 `gpt`, `claude`, `gemini` 중 하나입니다. 문서가 길면 `--document 파일경로`로 따로 넣고 지시문만 입력할 수 있습니다. `--no-memory`는 메모리를 끕니다.
+
+### 로컬 LLM으로 보충하기 (선택)
+
+사전이 놓친 의도("둘째 문단이 너무 길어" 등)를 이 컴퓨터에서 도는 LLM으로 보충할 수 있습니다. [Ollama](https://ollama.com/)를 설치하고 모델을 한 번 받아 둡니다.
+
+```bash
+ollama pull qwen3:4b-instruct
+uv run python -m promptfit --target claude --llm
+```
+
+다른 모델은 `--llm 모델이름`으로 바꿉니다. 원본 문서는 LLM에 보내지 않으며, 연결되지 않으면 사전으로 만든 결과만 씁니다.

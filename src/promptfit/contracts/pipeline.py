@@ -1,0 +1,215 @@
+"""파이프라인 입출력 형식: 요청, 슬롯 판단(값, 신뢰도, 근거, 행동), 질문, 최종 결과.
+
+작업 유형과 슬롯 이름은 문자열이며, 목록은 resources/slots에서 관리한다.
+모호한 표현의 뜻은 표현마다 `표현:깔끔하게` 같은 슬롯 하나로 다룬다(expression_slot).
+"""
+
+from enum import StrEnum
+from typing import Annotated, Literal, Protocol, Self
+
+from pydantic import Field, model_validator
+
+from ._base import Contract, NonEmptyStr, Score
+from .memory import RetrievedMemory
+
+
+def expression_slot(expression: str) -> str:
+    """모호한 표현의 뜻을 담는 슬롯 이름."""
+    return f"표현:{expression}"
+
+
+class TargetModel(StrEnum):
+    GPT = "gpt"
+    CLAUDE = "claude"
+    GEMINI = "gemini"
+
+
+class PromptRequest(Contract):
+    """파이프라인 입력."""
+
+    user_id: NonEmptyStr
+    instruction: NonEmptyStr = Field(
+        description="사용자가 쓴 프롬프트 원문. document가 없으면 파이프라인이 여기서 원본 글과"
+        " 지시문을 나누고, 결과의 request에는 나눈 값을 담는다."
+    )
+    target_model: TargetModel
+    document: NonEmptyStr | None = Field(default=None, description="고치거나 참고할 원본 글")
+    conversation_id: NonEmptyStr | None = None
+    use_memory: bool = Field(
+        default=True, description="False면 메모리를 검색하거나 저장하지 않는다. 평가의 비교 방식에도 쓴다."
+    )
+
+
+# --- 2~3단계: 의도 판단 모델의 입력과 출력 (학습 데이터도 같은 형식을 쓴다) ---
+
+
+class IntentInput(Contract):
+    instruction: NonEmptyStr
+    has_document: bool = Field(default=False, description="고치거나 참고할 원본 글이 있는지")
+    document_type: NonEmptyStr | None = None
+    document_tone: NonEmptyStr | None = None
+    explicit_slots: dict[NonEmptyStr, NonEmptyStr] = Field(
+        default_factory=dict, description="1단계 규칙이 요청에서 분명하게 찾은 조건"
+    )
+    expressions: tuple[NonEmptyStr, ...] = Field(
+        default=(), description="지시에서 찾은 모호한 표현(표현 사전의 대표형)"
+    )
+    relevant_memory: tuple[RetrievedMemory, ...] = ()
+
+
+class EvidenceSource(StrEnum):
+    REQUEST = "request"  # 현재 지시
+    DOCUMENT = "document"  # 원본 글
+    MEMORY = "memory"  # 사용자 메모리
+    DEFAULT = "default"  # 안전한 기본값
+    USER_ANSWER = "user_answer"  # 확인 질문에 대한 답변
+
+
+class Evidence(Contract):
+    """값을 그렇게 판단한 근거. 확인 화면에 출처로 표시한다."""
+
+    source: EvidenceSource
+    text: NonEmptyStr | None = Field(default=None, description="근거가 된 원문이나 설명")
+    memory_id: NonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def _memory_id_matches_source(self) -> Self:
+        if (self.source is EvidenceSource.MEMORY) != (self.memory_id is not None):
+            raise ValueError("memory_id는 source가 memory일 때만, 그리고 반드시 있어야 합니다")
+        return self
+
+
+class SlotPrediction(Contract):
+    slot: NonEmptyStr
+    value: NonEmptyStr | None = Field(description="None이면 값을 판단하지 못한 것")
+    confidence: Score
+    evidence: tuple[Evidence, ...] = ()
+
+
+class IntentPrediction(Contract):
+    task_type: NonEmptyStr
+    task_confidence: Score
+    slots: tuple[SlotPrediction, ...]
+
+
+# --- 4단계: 행동 결정과 질문 ---
+
+
+class Action(StrEnum):
+    CONFIRM = "confirm"  # 요청, 원본 글, 사용자 답변에서 확인된 값
+    INFER = "infer"  # 메모리나 기본값 등으로 추론한 값
+    ASK = "ask"  # 사용자에게 질문할 조건
+
+
+CONFIRMABLE = {EvidenceSource.REQUEST, EvidenceSource.DOCUMENT, EvidenceSource.USER_ANSWER}
+
+
+class SlotDecision(Contract):
+    slot: NonEmptyStr
+    action: Action
+    value: NonEmptyStr | None = None
+    confidence: Score
+    evidence: tuple[Evidence, ...] = ()
+    reason: NonEmptyStr | None = Field(default=None, description="예: 근거 부족, 오판 영향 높음")
+
+    @model_validator(mode="after")
+    def _action_matches_value(self) -> Self:
+        if self.action is Action.ASK:
+            if self.value is not None:
+                raise ValueError("ask인 슬롯에는 값을 넣을 수 없습니다")
+            return self
+        if self.value is None or not self.evidence:
+            raise ValueError("confirm과 infer에는 값과 근거가 필요합니다")
+        if self.action is Action.CONFIRM and not any(
+            e.source in CONFIRMABLE for e in self.evidence
+        ):
+            raise ValueError("메모리나 기본값만으로는 confirm할 수 없습니다")
+        return self
+
+
+class Question(Contract):
+    """한 번에 하나만 묻는 질문."""
+
+    slot: NonEmptyStr
+    text: NonEmptyStr
+    options: tuple[NonEmptyStr, ...] = Field(
+        default=(), description="비어 있으면 주제처럼 직접 입력받는 질문"
+    )
+    expression: NonEmptyStr | None = Field(
+        default=None, description="뜻을 묻는 모호한 표현. 답변을 사용자 습관으로 저장할 때 쓴다."
+    )
+
+
+class Answer(Contract):
+    slot: NonEmptyStr
+    value: NonEmptyStr = Field(description="고른 선택지. 직접 입력한 값도 허용한다.")
+
+
+# --- 5~6단계: 결과 ---
+
+
+class ValidationIssue(Contract):
+    message: NonEmptyStr
+    slot: NonEmptyStr | None = None
+
+
+class _ResultBase(Contract):
+    request: PromptRequest
+    task_type: NonEmptyStr
+    task_confidence: Score = Field(description="낮으면 확인 화면에서 유형을 고르게 한다.")
+    decisions: tuple[SlotDecision, ...]
+    unresolved_slots: tuple[NonEmptyStr, ...] = Field(
+        default=(), description="값을 모르지만 질문하지도 않은 조건. 확인 화면에 빈칸으로 표시한다."
+    )
+
+    @model_validator(mode="after")
+    def _slots_are_unique(self) -> Self:
+        slots = [d.slot for d in self.decisions] + list(self.unresolved_slots)
+        if len(slots) != len(set(slots)):
+            raise ValueError("같은 슬롯이 두 번 이상 들어 있습니다")
+        return self
+
+
+class NeedsAnswer(_ResultBase):
+    """질문이 필요해 멈춘 상태. 답변과 함께 Pipeline.resume에 그대로 넘기면 이어진다."""
+
+    status: Literal["needs_answer"] = "needs_answer"
+    question: Question
+
+    @model_validator(mode="after")
+    def _question_matches_decisions(self) -> Self:
+        asked = [d.slot for d in self.decisions if d.action is Action.ASK]
+        if asked != [self.question.slot]:
+            raise ValueError("ask인 슬롯은 질문한 슬롯 하나여야 합니다")
+        return self
+
+
+class Completed(_ResultBase):
+    """최적화 프롬프트가 완성된 상태."""
+
+    status: Literal["completed"] = "completed"
+    revised_instruction: NonEmptyStr | None = Field(
+        default=None, description="모호한 표현을 정한 뜻으로 고친 지시문. 고친 곳이 없으면 None"
+    )
+    llm_directives: tuple[NonEmptyStr, ...] = Field(
+        default=(), description="사전이 놓친 의도를 LLM이 보충한 지침 문장"
+    )
+    prompt: NonEmptyStr
+    issues: tuple[ValidationIssue, ...] = Field(default=(), description="6단계 검사에서 찾은 문제")
+
+    @model_validator(mode="after")
+    def _nothing_left_to_ask(self) -> Self:
+        if any(d.action is Action.ASK for d in self.decisions):
+            raise ValueError("완성된 결과에는 ask인 슬롯이 남아 있을 수 없습니다")
+        return self
+
+
+PipelineResult = Annotated[NeedsAnswer | Completed, Field(discriminator="status")]
+
+
+class Pipeline(Protocol):
+    """파이프라인 파트가 구현하고 평가와 확인 화면이 사용한다."""
+
+    def run(self, request: PromptRequest) -> PipelineResult: ...
+
+    def resume(self, pending: NeedsAnswer, answer: Answer) -> PipelineResult: ...
