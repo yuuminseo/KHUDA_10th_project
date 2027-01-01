@@ -67,7 +67,7 @@ class OllamaRefiner:
             content = ollama.chat(
                 self._url,
                 self._model,
-                catalog.refine_guide(),
+                catalog.guide("refine"),
                 f"놓친 말: {refine_input.leftover}",
                 limit=120,
                 timeout=self._timeout,

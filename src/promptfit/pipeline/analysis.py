@@ -34,6 +34,8 @@ _DETAILS = 6  # 조건으로 처리하고 남은 말이 이만큼 있으면 글�
 _TOPIC_HINT = 4
 _QUOTE = 90  # 질문에 보여줄 원본 문장의 최대 길이
 _TEXT_FOR_IMAGE = re.compile(r"(?:글|문구|설명|대본|캡션|제목)[을를]?\s*(?:\S+\s)?(?:만들|생성|뽑아|지어|추천)")
+# "소설처럼 써줘"는 글 종류가 아니라 모호한 표현이고, "일기 예보"는 일기가 아니다.
+_NOT_A_TYPE = r"(?!처럼|같이|답게|스럽|\s?예보)"
 _REWRITE = re.compile(r"(?:다시|고쳐)\s*써")
 
 _TONES = {
@@ -56,13 +58,19 @@ class Analysis:
 
 
 def analyze(
-    instruction: str, document: str | None = None, mode: PromptMode | None = None
+    instruction: str,
+    document: str | None = None,
+    mode: PromptMode | None = None,
+    document_type: str | None = None,
 ) -> Analysis:
+    """document_type은 이미 아는 글 종류(LLM의 분류나 템플릿). 없으면 사전으로 찾는다."""
     task_type, task_confidence = find_task(instruction, document is not None, mode)
     if task_type == catalog.IMAGE:
         return _analyze_image(instruction, task_confidence)
-    document_type = find_document_type(instruction) or (
-        find_document_type(_title(document)) if document else None
+    document_type = (
+        document_type
+        or find_document_type(instruction)
+        or (find_document_type(_title(document)) if document else None)
     )
     explicit = _find_conditions(instruction, task_type)
     expressions = tuple(dict.fromkeys(f.expression for f in find_expressions(instruction)))
@@ -267,10 +275,10 @@ def _title(document: str) -> str:
 def find_document_type(instruction: str) -> str | None:
     """가장 뒤에 나온 문서 이름을 고른다. 예: "논문을 바탕으로 보고서 써줘" -> 보고서."""
     found = [
-        (instruction.rfind(word), name)
+        (match.start(), name)
         for name, words in catalog.document_types().items()
         for word in words
-        if word in instruction
+        for match in re.finditer(re.escape(word) + _NOT_A_TYPE, instruction)
     ]
     return max(found)[1] if found else None
 

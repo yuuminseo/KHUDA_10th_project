@@ -243,13 +243,9 @@ def condition_rules() -> tuple[ConditionRule, ...]:
 
 
 @cache
-def refine_guide() -> str:
-    return _read("refine.md")
-
-
-@cache
-def judge_guide() -> str:
-    return _read("judge.md")
+def guide(name: str) -> str:
+    """LLM에 보내는 설명. 예: refine -> resources/refine.md"""
+    return _read(f"{name}.md")
 
 
 @cache

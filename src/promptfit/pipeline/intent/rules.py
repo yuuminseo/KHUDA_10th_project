@@ -18,6 +18,7 @@ from ..catalog import SlotSpec
 from ..expressions import find_expressions
 
 EXPLICIT = 1.0
+CHOSEN = 0.95  # 사용자가 고른 템플릿의 값
 GUESSED = 0.7  # 문장 구조나 원본 글의 말투로 짐작한 값
 UNSURE = 0.5  # 사용자가 확인하지 않았거나 서로 충돌하는 메모리
 
@@ -33,6 +34,12 @@ _NEEDS_CLAUSE = set("날 때 일 것 점 순간 하루 이유 이야기 얘기 �
 
 class RuleJudge:
     def predict(self, intent_input: IntentInput) -> IntentPrediction:
+        if intent_input.template:
+            # 템플릿에서 정한 뜻은 이번 요청에 그 말이 없어도 조건으로 쓴다.
+            prefix = expression_slot("")
+            saved = [s.removeprefix(prefix) for s in intent_input.template.conditions if s.startswith(prefix)]
+            merged = tuple(dict.fromkeys([*intent_input.expressions, *saved]))
+            intent_input = intent_input.model_copy(update={"expressions": merged})
         task_type, confidence = find_task(
             intent_input.instruction, intent_input.has_document, intent_input.mode
         )
@@ -66,12 +73,14 @@ def _expression_meaning(
         if m.item.expression == expression and (m.item.task_type == catalog.IMAGE) == for_image
     ]
     slot = expression_slot(expression)
-    return _from_memory(slot, memories) or _unknown(slot)
+    return _from_template(slot, intent_input) or _from_memory(slot, memories) or _unknown(slot)
 
 
 def _image_value(slot: str, intent_input: IntentInput) -> SlotPrediction:
     if value := intent_input.explicit_slots.get(slot):
         return _predict(slot, value, EXPLICIT, Evidence(source=EvidenceSource.REQUEST, text=value))
+    if prediction := _from_template(slot, intent_input):
+        return prediction
     # 그릴 내용은 그림마다 다르므로, 같은 대화에서도 그림체나 비율만 다시 쓴다.
     asks = catalog.image_interview().kind(intent_input.document_type).asks
     if slot not in image.LOOK or slot not in asks:
@@ -116,6 +125,8 @@ def _slot_value(spec: SlotSpec, intent_input: IntentInput) -> SlotPrediction:
     # 현재 요청에서 명시한 조건이 메모리보다 항상 우선한다.
     if value := intent_input.explicit_slots.get(slot):
         return _predict(slot, value, EXPLICIT, Evidence(source=EvidenceSource.REQUEST, text=value))
+    if prediction := _from_template(slot, intent_input):
+        return prediction
     asks_topic = catalog.TOPIC in catalog.interview().kind(intent_input.document_type).asks
     if slot == catalog.TOPIC and asks_topic and (topic := _guess_topic(intent_input)):
         return _predict(slot, topic, GUESSED, Evidence(source=EvidenceSource.REQUEST, text=topic))
@@ -130,6 +141,16 @@ def _slot_value(spec: SlotSpec, intent_input: IntentInput) -> SlotPrediction:
     if slot == "말투" and spec.from_document and (tone := intent_input.document_tone):
         return _predict(slot, tone, GUESSED, Evidence(source=EvidenceSource.DOCUMENT, text=tone))
     return _unknown(slot)
+
+
+def _from_template(slot: str, intent_input: IntentInput) -> SlotPrediction | None:
+    template = intent_input.template
+    if template is None or not (value := template.conditions.get(slot)):
+        return None
+    evidence = Evidence(
+        source=EvidenceSource.MEMORY, text=f"{template.keyword} 템플릿", memory_id=template.id
+    )
+    return _predict(slot, value, CHOSEN, evidence)
 
 
 def _from_memory(slot: str, memories: list[RetrievedMemory]) -> SlotPrediction | None:

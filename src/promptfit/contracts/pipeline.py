@@ -1,4 +1,4 @@
-"""파이프라인 입출력 형식: 요청, 슬롯 판단(값, 신뢰도, 근거, 행동), 질문, 최종 결과.
+"""파이프라인 입출력 형식: 요청, 템플릿 선택, 슬롯 판단(값, 신뢰도, 근거, 행동), 질문, 최종 결과.
 
 작업 유형과 슬롯 이름은 문자열이며, 목록은 resources/slots에서 관리한다.
 모호한 표현의 뜻은 표현마다 `표현:깔끔하게` 같은 슬롯 하나로 다룬다(expression_slot).
@@ -10,7 +10,7 @@ from typing import Annotated, Literal, Protocol, Self
 from pydantic import Field, model_validator
 
 from ._base import Contract, NonEmptyStr, Score
-from .memory import RetrievedMemory
+from .memory import RetrievedMemory, SavedTemplate
 
 
 def expression_slot(expression: str) -> str:
@@ -65,12 +65,19 @@ class IntentInput(Contract):
         default=(), description="지시에서 찾은 모호한 표현(표현 사전의 대표형)"
     )
     relevant_memory: tuple[RetrievedMemory, ...] = ()
+    askable: tuple[NonEmptyStr, ...] = Field(
+        default=(), description="글 종류와 상황에 맞아 이번에 물을 수 있는 조건"
+    )
+    template: SavedTemplate | None = Field(
+        default=None, description="사용자가 고른 템플릿. 요청에 적은 조건 다음으로 우선한다."
+    )
 
 
 class EvidenceSource(StrEnum):
     REQUEST = "request"  # 현재 지시
     DOCUMENT = "document"  # 원본 글
-    MEMORY = "memory"  # 사용자 메모리
+    MEMORY = "memory"  # 사용자 메모리나 사용자가 고른 템플릿
+    LLM = "llm"  # 지시문을 읽은 LLM의 짐작
     DEFAULT = "default"  # 안전한 기본값
     USER_ANSWER = "user_answer"  # 확인 질문에 대한 답변
 
@@ -107,7 +114,7 @@ class IntentPrediction(Contract):
 
 class Action(StrEnum):
     CONFIRM = "confirm"  # 요청, 원본 글, 사용자 답변에서 확인된 값
-    INFER = "infer"  # 메모리나 기본값 등으로 추론한 값
+    INFER = "infer"  # 메모리, 기본값, LLM 등으로 추론한 값
     ASK = "ask"  # 사용자에게 질문할 조건
 
 
@@ -173,6 +180,9 @@ class _ResultBase(Contract):
     request: PromptRequest
     task_type: NonEmptyStr
     task_confidence: Score = Field(description="낮으면 확인 화면에서 유형을 고르게 한다.")
+    document_type: NonEmptyStr | None = Field(
+        default=None, description="글이나 이미지의 종류. 예: 보고서. 이어서 처리할 때 다시 분류하지 않는다."
+    )
     decisions: tuple[SlotDecision, ...]
     unresolved_slots: tuple[NonEmptyStr, ...] = Field(
         default=(), description="값을 모르지만 질문하지도 않은 조건. 확인 화면에 빈칸으로 표시한다."
@@ -184,6 +194,15 @@ class _ResultBase(Contract):
         if len(slots) != len(set(slots)):
             raise ValueError("같은 슬롯이 두 번 이상 들어 있습니다")
         return self
+
+
+class NeedsTemplate(Contract):
+    """저장해 둔 템플릿을 쓸지 고르게 하려고 멈춘 상태. Pipeline.choose에 그대로 넘기면 이어진다."""
+
+    status: Literal["needs_template"] = "needs_template"
+    request: PromptRequest
+    keyword: NonEmptyStr
+    templates: tuple[SavedTemplate, ...] = Field(min_length=1)
 
 
 class NeedsAnswer(_ResultBase):
@@ -219,6 +238,10 @@ class Completed(_ResultBase):
     )
     prompt: NonEmptyStr
     issues: tuple[ValidationIssue, ...] = Field(default=(), description="6단계 검사에서 찾은 문제")
+    template: SavedTemplate | None = Field(default=None, description="사용자가 골라서 쓴 템플릿")
+    template_changed: bool = Field(
+        default=False, description="이번에 정한 조건이 템플릿과 달라 갱신할지 물어야 하는지"
+    )
 
     @model_validator(mode="after")
     def _nothing_left_to_ask(self) -> Self:
@@ -227,7 +250,7 @@ class Completed(_ResultBase):
         return self
 
 
-PipelineResult = Annotated[NeedsAnswer | Completed, Field(discriminator="status")]
+PipelineResult = Annotated[NeedsTemplate | NeedsAnswer | Completed, Field(discriminator="status")]
 
 
 class Pipeline(Protocol):
@@ -235,6 +258,20 @@ class Pipeline(Protocol):
 
     def run(self, request: PromptRequest) -> PipelineResult: ...
 
+    def choose(self, pending: NeedsTemplate, template_id: str | None = None) -> PipelineResult:
+        """고른 템플릿으로 질문 없이 완성한다. None이면 템플릿 없이 처음부터 진행한다."""
+        ...
+
     def resume(self, pending: NeedsAnswer, *answers: Answer) -> PipelineResult:
         """답하지 않은 질문은 기본값이나 빈칸으로 둔다."""
+        ...
+
+    def save_template(
+        self,
+        completed: Completed,
+        keyword: str,
+        answer: str | None = None,
+        template_id: str | None = None,
+    ) -> SavedTemplate:
+        """사용자가 저장하겠다고 했을 때만 부른다. template_id가 있으면 그 템플릿을 갱신한다."""
         ...

@@ -1,6 +1,19 @@
-"""전체 흐름 실행: 1~6단계를 연결하고, 질문이 필요하면 멈췄다가 답변을 받아 재개한다."""
+"""전체 흐름 실행: 1~6단계를 연결하고, 질문이 필요하면 멈췄다가 답변을 받아 재개한다.
 
-from ..contracts.memory import MemoryDraft, MemoryKind, MemoryStore
+저장해 둔 템플릿이 요청에 맞으면 먼저 멈춰 고르게 한다(choose).
+고르면 묻지 않고 추론해 완성하고, 고르지 않으면 유형 분류부터 진행한다.
+"""
+
+import logging
+
+from ..contracts.memory import (
+    MemoryDraft,
+    MemoryKind,
+    MemoryStore,
+    SavedTemplate,
+    TemplateDraft,
+    TemplateStore,
+)
 from ..contracts.pipeline import (
     Action,
     Answer,
@@ -8,21 +21,26 @@ from ..contracts.pipeline import (
     Evidence,
     EvidenceSource,
     NeedsAnswer,
+    NeedsTemplate,
     PipelineResult,
     PromptRequest,
     SlotDecision,
     ValidationIssue,
 )
-from . import catalog
-from .analysis import Analysis, analyze, leftover
-from .assembly import assemble, directives, known_meanings, revised_instruction
+from . import catalog, reuse
+from .analysis import FOLLOWUP, Analysis, analyze, leftover
+from .assembly import assemble, directives, expression_of, known_meanings, revised_instruction
+from .classify import Classifier
 from .context import build_intent_input, memory_query
 from .decision import decide, default_decision, drop_conflicts
 from .intent import IntentJudge
 from .intent.rules import RuleJudge
+from .ollama import LLMUnavailable
 from .refine import RefineInput, Refiner, RefinerUnavailable, accept
 from .splitting import split_request
 from .validation import validate
+
+_log = logging.getLogger(__name__)
 
 
 class PromptPipeline:
@@ -33,18 +51,108 @@ class PromptPipeline:
         memory: MemoryStore,
         judge: IntentJudge | None = None,
         refiner: Refiner | None = None,
+        classifier: Classifier | None = None,
+        templates: TemplateStore | None = None,
     ) -> None:
         self._memory = memory
         self._judge = judge or RuleJudge()
         self._refiner = refiner  # None이면 사전만 사용한다.
+        self._classifier = classifier  # None이면 사전과 규칙으로만 분류한다.
+        self._templates = templates  # None이면 템플릿을 보여주거나 저장하지 않는다.
 
     def run(self, request: PromptRequest) -> PipelineResult:
         request = split_request(request)
         analysis = analyze(request.instruction, request.document, request.mode)
+        return self._offer(request, analysis) or self._start(request, analysis)
+
+    def choose(self, pending: NeedsTemplate, template_id: str | None = None) -> PipelineResult:
+        request = pending.request
+        template = next((t for t in pending.templates if t.id == template_id), None)
+        if template is None:
+            if template_id is not None:
+                raise ValueError("보여주지 않은 템플릿입니다")
+            return self._start(request, analyze(request.instruction, request.document, request.mode))
+        if self._templates:
+            self._templates.mark_used(request.user_id, template.id)
+        analysis = analyze(request.instruction, request.document, request.mode)
+        if analysis.document_type is None:
+            analysis = analyze(
+                request.instruction, request.document, request.mode, template.document_type
+            )
+        return self._start(request, analysis, template)
+
+    def save_template(
+        self,
+        completed: Completed,
+        keyword: str,
+        answer: str | None = None,
+        template_id: str | None = None,
+    ) -> SavedTemplate:
+        if self._templates is None:
+            raise ValueError("템플릿 저장소가 없습니다")
+        request = completed.request
+        draft = TemplateDraft(
+            user_id=request.user_id,
+            keyword=keyword,
+            task_type=completed.task_type,
+            document_type=completed.document_type,
+            instruction=request.instruction,
+            document=request.document,
+            conditions=reuse.conditions(completed.task_type, completed.decisions),
+            prompt=completed.prompt,
+            answer=answer,
+        )
+        return self._templates.save(draft, template_id)
+
+    def _offer(self, request: PromptRequest, analysis: Analysis) -> NeedsTemplate | None:
+        """요청에 맞는 키워드의 템플릿이 있으면 고르게 한다."""
+        if self._templates is None or not request.use_memory:
+            return None
+        if FOLLOWUP.search(request.instruction):
+            return None  # "다시 써 줘"는 같은 대화에서 정한 조건을 이어 쓴다.
+        keywords = self._templates.keywords(request.user_id, analysis.task_type)
+        if not keywords:
+            return None
+        keyword = reuse.written_keyword(request.instruction, keywords)
+        if keyword is None:
+            try:
+                if self._classifier is None:
+                    raise LLMUnavailable("LLM을 쓰지 않습니다")
+                keyword = self._classifier.keyword(request.instruction, keywords)
+            except LLMUnavailable as error:
+                if self._classifier is not None:
+                    _log.warning("LLM으로 키워드를 고르지 못해 비슷한 요청을 찾습니다: %s", error)
+                keyword = reuse.similar_keyword(request.instruction, keywords)
+        if keyword is None:
+            return None
+        found = self._templates.search(request.user_id, keyword, analysis.task_type)
+        if not found:
+            return None
+        return NeedsTemplate(request=request, keyword=keyword, templates=tuple(found))
+
+    def _classify(self, request: PromptRequest, analysis: Analysis) -> Analysis:
+        """사전에서 글 종류를 찾지 못했으면 LLM에 묻는다."""
+        known = analysis.document_type is not None or analysis.task_type == catalog.IMAGE
+        if known or self._classifier is None:
+            return analysis
+        try:
+            found = self._classifier.document_type(request.instruction, request.document)
+        except LLMUnavailable as error:
+            _log.warning("LLM으로 글 종류를 분류하지 못했습니다: %s", error)
+            return analysis
+        if found is None:
+            return analysis
+        return analyze(request.instruction, request.document, request.mode, found)
+
+    def _start(
+        self, request: PromptRequest, analysis: Analysis, template: SavedTemplate | None = None
+    ) -> PipelineResult:
+        if template is None:
+            analysis = self._classify(request, analysis)
         memories = (
             self._memory.search(memory_query(request, analysis)) if request.use_memory else []
         )
-        prediction = self._judge.predict(build_intent_input(request, analysis, memories))
+        prediction = self._judge.predict(build_intent_input(request, analysis, memories, template))
         result = decide(
             prediction,
             analysis.document_type,
@@ -52,12 +160,14 @@ class PromptPipeline:
             analysis.interview,
             has_document=request.document is not None,
             quotes=analysis.quotes,
+            infer_only=template is not None,
         )
         if result.questions:
             return NeedsAnswer(
                 request=request,
                 task_type=prediction.task_type,
                 task_confidence=prediction.task_confidence,
+                document_type=analysis.document_type,
                 decisions=result.decisions,
                 unresolved_slots=result.unresolved_slots,
                 question=result.questions[0],
@@ -70,6 +180,7 @@ class PromptPipeline:
             prediction.task_confidence,
             result.decisions,
             result.unresolved_slots,
+            template,
         )
 
     def resume(self, pending: NeedsAnswer, *answers: Answer) -> PipelineResult:
@@ -77,7 +188,9 @@ class PromptPipeline:
         if unasked := values.keys() - {q.slot for q in pending.questions}:
             raise ValueError(f"묻지 않은 조건에 답했습니다: {', '.join(unasked)}")
         request = pending.request
-        analysis = analyze(request.instruction, request.document, request.mode)
+        analysis = analyze(
+            request.instruction, request.document, request.mode, pending.document_type
+        )
         finished = any(values.get(q.slot) in q.final_options for q in pending.questions)
         decisions: list[SlotDecision] = []
         skipped: list[str] = []
@@ -109,7 +222,6 @@ class PromptPipeline:
             pending.task_confidence,
             tuple(decisions),
             (*pending.unresolved_slots, *skipped),
-            expressions={q.slot: q.expression for q in pending.questions if q.expression},
         )
 
     def _complete(
@@ -120,7 +232,7 @@ class PromptPipeline:
         task_confidence: float,
         decisions: tuple[SlotDecision, ...],
         unresolved_slots: tuple[str, ...],
-        expressions: dict[str, str] | None = None,
+        template: SavedTemplate | None = None,
     ) -> Completed:
         revised = revised_instruction(request.instruction, decisions, task_type)
         decisions = drop_conflicts(decisions, task_type, revised)
@@ -128,21 +240,31 @@ class PromptPipeline:
             request.instruction, task_type, decisions, unresolved_slots
         )
         prompt = assemble(
-            request, task_type, decisions, unresolved_slots, analysis.document_type, llm_directives
+            request,
+            task_type,
+            decisions,
+            unresolved_slots,
+            analysis.document_type,
+            llm_directives,
+            template.answer if template else None,
         )
         completed = Completed(
             request=request,
             task_type=task_type,
             task_confidence=task_confidence,
+            document_type=analysis.document_type,
             decisions=decisions,
             unresolved_slots=unresolved_slots,
             revised_instruction=revised if revised != request.instruction else None,
             llm_directives=llm_directives,
             prompt=prompt,
             issues=validate(prompt, request, task_type, decisions, analysis) + llm_issues,
+            template=template,
+            template_changed=template is not None
+            and reuse.conditions(task_type, decisions) != template.conditions,
         )
         if request.use_memory:
-            self._remember(completed, analysis.document_type, expressions or {})
+            self._remember(completed)
         return completed
 
     def _refine(
@@ -169,38 +291,41 @@ class PromptPipeline:
             message = "LLM을 쓰지 못해 사전으로 만든 지침만 넣었습니다."
             return (), (ValidationIssue(message=message),)
 
-    def _remember(
-        self, completed: Completed, document_type: str | None, expressions: dict[str, str]
-    ) -> None:
-        """지시나 답변에서 나온 값만 저장한다. 메모리, 원본 글, 기본값에서 온 값은 저장하지 않는다."""
+    def _remember(self, completed: Completed) -> None:
+        """같은 대화에서 이어 쓸 값을 저장한다. 다른 대화에서는 사용자가 저장한 템플릿만 쓴다.
+
+        지시나 답변, 이번에 고른 템플릿에서 나온 값만 저장하고, 기본값이나 추론한 값은 저장하지 않는다.
+        """
         request = completed.request
+        if request.conversation_id is None:
+            return
+        template_id = completed.template.id if completed.template else None
         for decision in completed.decisions:
-            if decision.value is None:
+            chosen = any(
+                e.source in (EvidenceSource.USER_ANSWER, EvidenceSource.REQUEST)
+                or (template_id is not None and e.memory_id == template_id)
+                for e in decision.evidence
+            )
+            if decision.value is None or not chosen:
                 continue
-            answered = any(e.source is EvidenceSource.USER_ANSWER for e in decision.evidence)
-            requested = any(e.source is EvidenceSource.REQUEST for e in decision.evidence)
             common = {
                 "user_id": request.user_id,
                 "slot": decision.slot,
                 "value": decision.value,
                 "source_text": request.instruction,
                 "user_confirmed": True,
+                "conversation_id": request.conversation_id,
             }
-            if answered and (expression := expressions.get(decision.slot)):
+            if expression := expression_of(decision.slot):
                 scope = catalog.IMAGE if completed.task_type == catalog.IMAGE else None
-                self._memory.save(
-                    MemoryDraft(
-                        kind=MemoryKind.HABIT, expression=expression, task_type=scope, **common
-                    )
+                draft = MemoryDraft(
+                    kind=MemoryKind.HABIT, expression=expression, task_type=scope, **common
                 )
-            elif (answered or requested) and request.conversation_id is not None:
-                # 주제나 분량은 그 작업에만 맞으므로 같은 대화 안에서만 다시 쓴다.
-                self._memory.save(
-                    MemoryDraft(
-                        kind=MemoryKind.CONFIRMED_VALUE,
-                        task_type=completed.task_type,
-                        document_type=document_type,
-                        conversation_id=request.conversation_id,
-                        **common,
-                    )
+            else:
+                draft = MemoryDraft(
+                    kind=MemoryKind.CONFIRMED_VALUE,
+                    task_type=completed.task_type,
+                    document_type=completed.document_type,
+                    **common,
                 )
+            self._memory.save(draft)

@@ -106,3 +106,28 @@ def test_sentence_check(server):
     bad = call(server, "/check/sentence", {"document": document, "sentence": "컵이 90개 버려진다."})
     assert bad == (200, {"supported": False, "closest": document})
     assert call(server, "/check/sentence", {"document": document, "sentence": "오류"})[0] == 503
+
+
+def test_save_then_choose_a_template(server):
+    answers = lambda pending: [
+        {"slot": q["slot"], "value": q["options"][0]}
+        for q in (pending["question"], *pending["more_questions"])
+    ]
+    pending = call(server, "/run", run_body())[1]
+    resume = {"pending": pending, "answers": answers(pending), "use_llm": False}
+    done = call(server, "/resume", resume)[1]
+    status, saved = call(server, "/template", {"completed": done, "keyword": " 내 보고서 "})
+    assert (status, saved["keyword"], saved["answer"]) == (200, "내 보고서", None)
+    # 답변을 받은 뒤 같은 템플릿에 결과문을 더한다.
+    body = {"completed": done, "keyword": "내 보고서", "answer": "고친 글", "template_id": saved["id"]}
+    assert call(server, "/template", body)[1]["id"] == saved["id"]
+    assert call(server, "/template", {"completed": done, "keyword": " "})[0] == 400
+
+    offer = call(server, "/run", run_body())[1]
+    assert (offer["status"], len(offer["templates"])) == ("needs_template", 1)
+    chosen = {"pending": offer, "template_id": saved["id"], "use_llm": False}
+    again = call(server, "/choose", chosen)[1]
+    assert again["status"] == "completed" and "고친 글" in again["prompt"]
+    declined = call(server, "/choose", {**chosen, "template_id": None})[1]
+    assert declined["status"] in ("needs_answer", "completed") and declined.get("template") is None
+    assert call(server, "/choose", {**chosen, "template_id": "x"})[0] == 400
