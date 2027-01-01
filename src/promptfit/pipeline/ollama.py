@@ -63,7 +63,7 @@ def select(
         "properties": {name: {"type": "string", "enum": options} for name, options in choices.items()},
         "required": list(choices),
     }
-    limit = 20 + 30 * len(choices)
+    limit = 20 + 40 * len(choices)
     try:
         answer = json.loads(chat(url, model, system, user, limit=limit, timeout=timeout, format=schema))
         chosen = {name: answer[name] for name in choices}

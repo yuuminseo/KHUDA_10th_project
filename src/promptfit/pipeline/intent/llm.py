@@ -1,29 +1,31 @@
-"""LLM 판단기. 규칙이 값을 찾지 못한 조건만 로컬 LLM에 물어 ASK, CONFIRM, INFER 가운데 하나로 나눈다.
+"""LLM 판단기. 규칙으로 정하지 못한 조건 가운데 추론해도 되는 것만 로컬 LLM에 묻는다.
 
-- CONFIRM: 지시문에 답이 드러나 있다 -> 그 값을 쓴다.
-- INFER: 지시문으로 짐작할 수 있다 -> 새 글의 분위기나 분량이면 그 값을 쓰고,
-  모호한 표현의 뜻이나 수정 범위처럼 잘못 짐작하면 안 되는 조건이면 질문의 첫 번째 선택지로 보여준다.
-- ASK: 알 수 없다 -> 질문한다.
+- CONFIRM: 지시문에 적힌 값. 규칙(rules.py)이 찾는다.
+- INFER: 새 글의 읽는 사람, 분위기, 분량은 LLM이 지시문을 보고 고른다.
+- ASK: LLM이 알 수 없다고 한 조건과, 처음부터 LLM에 묻지 않는 조건.
 
-LLM은 정해진 선택지 안에서만 고르며, 날짜나 장소 같은 내용은 묻지 않는다. 원본 문서는 보내지 않는다.
+모호한 표현의 뜻과 수정 범위는 LLM에 묻지 않는다. qwen3 4B로 재 보니 "표로 만들어 주면 좋겠어"라고
+적어도 "깔끔하게"를 "군더더기 없이"로 골랐다. 더 큰 모델로 바꾸면 _questions에 더해 다시 재 본다.
+날짜나 장소 같은 내용도 묻지 않으며, 원본 문서는 보내지 않는다.
 """
 
 import logging
+import re
 
 from ...contracts.pipeline import (
-    Action,
     Evidence,
     EvidenceSource,
     IntentInput,
     IntentPrediction,
     SlotPrediction,
-    expression_slot,
 )
 from .. import catalog, ollama
-from ..catalog import Impact
 from . import IntentJudge
-from .rules import GUESSED, UNSURE, RuleJudge
+from .rules import GUESSED, RuleJudge
 
+ASK = "ASK"
+# 이런 말이 없으면 모델이 근거 없이 길이를 정하므로 분량은 사용자에게 묻는다.
+_LENGTH_HINT = re.compile(r"짧|길게|길이|간단|간략|간결|자세|상세|한\s?줄|몇\s?줄")
 _log = logging.getLogger(__name__)
 
 
@@ -43,11 +45,7 @@ class OllamaIntentJudge:
     def predict(self, intent_input: IntentInput) -> IntentPrediction:
         prediction = self._rules.predict(intent_input)
         unknown = {s.slot for s in prediction.slots if s.value is None}
-        questions = {
-            slot: question
-            for slot, question in _questions(prediction.task_type, intent_input).items()
-            if slot in unknown
-        }
+        questions = _questions(prediction.task_type, intent_input, unknown)
         if not questions:
             return prediction
         numbered = {str(n): slot for n, slot in enumerate(questions, 1)}
@@ -56,65 +54,44 @@ class OllamaIntentJudge:
                 self._url,
                 self._model,
                 catalog.guide("intent"),
-                _ask(intent_input, [questions[slot] for slot in numbered.values()]),
-                {n: _choices(questions[slot][1]) for n, slot in numbered.items()},
+                _ask(intent_input, list(questions.values())),
+                {n: [ASK, *questions[slot].options] for n, slot in numbered.items()},
                 timeout=self._timeout,
             )
         except ollama.LLMUnavailable as error:
             _log.warning("LLM 판단을 쓰지 못해 규칙으로 판단합니다: %s", error)
             return prediction
-        found = {}
-        for number, slot in numbered.items():
-            action, _, index = answers[number].partition(" ")
-            if action != Action.ASK.name:
-                value = questions[slot][1][int(index) - 1]
-                found[slot] = _predict(slot, value, action, prediction.task_type)
-        slots = tuple(found.get(s.slot, s) for s in prediction.slots)
+        found = {slot: answers[n] for n, slot in numbered.items() if answers[n] != ASK}
+        evidence = (Evidence(source=EvidenceSource.LLM, text="지시문을 읽고 고른 값"),)
+        slots = tuple(
+            SlotPrediction(slot=s.slot, value=found[s.slot], confidence=GUESSED, evidence=evidence)
+            if s.slot in found
+            else s
+            for s in prediction.slots
+        )
         return prediction.model_copy(update={"slots": slots})
 
 
-def _questions(task_type: str, intent_input: IntentInput) -> dict[str, tuple[str, tuple[str, ...]]]:
-    """선택지가 있어 LLM이 고를 수 있는 조건 -> (질문, 선택지)"""
-    if task_type == catalog.IMAGE:
+def _questions(
+    task_type: str, intent_input: IntentInput, unknown: set[str]
+) -> dict[str, catalog.QuestionSpec]:
+    """LLM에 물을 조건. 새 글을 쓸 때 묻는 것 가운데 선택지가 있고 지침으로 쓰이는 것만 고른다."""
+    if task_type != catalog.WRITING:
         return {}
-    found = {}
-    for expression in intent_input.expressions:
-        if spec := catalog.ambiguous_expressions().get(expression):
-            options = tuple(o for o in spec.meanings if intent_input.has_document or "원문" not in o)
-            found[expression_slot(expression)] = (f'"{expression}"의 뜻은?', options)
     plan = catalog.interview()
     kind = plan.kind(intent_input.document_type)
-    for spec in catalog.tasks()[task_type].slots:
-        if task_type == catalog.WRITING:
-            if spec.name in intent_input.askable:
-                question = plan.question(spec.name, kind)
-                found[spec.name] = (question.text, question.options)
-        elif spec.impact is Impact.HIGH:
-            found[spec.name] = (spec.question, spec.options)
-    return {slot: question for slot, question in found.items() if question[1]}
+    names = catalog.tasks()[task_type].slot_names
+    asked = [slot for slot in intent_input.askable if slot in unknown and slot in names]
+    if not _LENGTH_HINT.search(intent_input.instruction):
+        asked = [slot for slot in asked if slot != catalog.LENGTH]
+    questions = {slot: plan.question(slot, kind) for slot in asked}
+    return {slot: question for slot, question in questions.items() if question.options}
 
 
-def _ask(intent_input: IntentInput, questions: list[tuple[str, tuple[str, ...]]]) -> str:
+def _ask(intent_input: IntentInput, questions: list[catalog.QuestionSpec]) -> str:
     rows = [f"[지시문]\n{intent_input.instruction}"]
     if intent_input.document_type:
         rows.append(f"[글 종류]\n{intent_input.document_type}")
-    for number, (text, options) in enumerate(questions, 1):
-        listed = " ".join(f"({n}) {option}" for n, option in enumerate(options, 1))
-        rows.append(f"[질문 {number}]\n{text}\n{listed}")
+    for number, question in enumerate(questions, 1):
+        rows.append(f"[질문 {number}]\n{question.text}\n{' / '.join(question.options)}")
     return "\n\n".join(rows)
-
-
-def _choices(options: tuple[str, ...]) -> list[str]:
-    numbers = range(1, len(options) + 1)
-    actions = (Action.CONFIRM.name, Action.INFER.name)
-    return [Action.ASK.name, *(f"{action} {n}" for action in actions for n in numbers)]
-
-
-def _predict(slot: str, value: str, action: str, task_type: str) -> SlotPrediction:
-    taste = task_type == catalog.WRITING and not slot.startswith(expression_slot(""))
-    return SlotPrediction(
-        slot=slot,
-        value=value,
-        confidence=GUESSED if action == Action.CONFIRM.name or taste else UNSURE,
-        evidence=(Evidence(source=EvidenceSource.LLM, text="지시문을 읽고 고른 값"),),
-    )

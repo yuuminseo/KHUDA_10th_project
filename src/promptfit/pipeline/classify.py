@@ -10,6 +10,8 @@ from ..contracts.memory import TemplateKeyword
 from . import catalog, ollama
 
 NONE = "없음"
+# 사전에 없는 글이 비슷한 종류로 잘못 분류되지 않도록 보기에만 더한다. 고르면 "없음"과 같다.
+_OTHERS = ("강의자료", "뉴스 기사", "설명서", "규칙과 법")
 _HEAD = 600  # 유형은 앞부분만 읽어도 알 수 있다.
 
 
@@ -34,10 +36,12 @@ class OllamaClassifier:
         self._timeout = timeout
 
     def document_type(self, instruction: str, document: str | None) -> str | None:
-        text = f"[지시문]\n{instruction}"
-        if document:
-            text += f"\n\n[원본 문서의 앞부분]\n{document[:_HEAD]}"
-        return self._pick(catalog.guide("document_type"), text, list(catalog.document_types()))
+        kinds = [*catalog.document_types(), *_OTHERS]
+        head = document[:_HEAD] if document else NONE
+        # 보기는 답의 형식(enum)에만 넣으면 모델이 읽지 못하므로 글로도 적는다.
+        text = f"[보기]\n{', '.join([*kinds, NONE])}\n\n[지시문]\n{instruction}\n\n[원본 문서의 앞부분]\n{head}"
+        kind = self._pick(catalog.guide("document_type"), text, kinds)
+        return None if kind in _OTHERS else kind
 
     def keyword(self, instruction: str, keywords: list[TemplateKeyword]) -> str | None:
         rows = [f"- {k.keyword} (전에 한 요청: {' / '.join(k.instructions)})" for k in keywords]

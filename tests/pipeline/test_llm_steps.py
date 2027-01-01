@@ -11,7 +11,7 @@ from promptfit.contracts.pipeline import Action, EvidenceSource, PromptRequest
 from promptfit.memory.in_memory import InMemoryStore
 from promptfit.pipeline import catalog, ollama
 from promptfit.pipeline.analysis import find_document_type
-from promptfit.pipeline.classify import OllamaClassifier
+from promptfit.pipeline.classify import _OTHERS, OllamaClassifier
 from promptfit.pipeline.intent.llm import OllamaIntentJudge
 from promptfit.pipeline.runner import PromptPipeline
 
@@ -49,52 +49,41 @@ def decisions(result):
     return {d.slot: d for d in result.decisions}
 
 
-def test_confirm_skips_the_question_infer_only_recommends(llm):
-    text = "이 글 깔끔하게 고쳐줘"
-    llm.answer = {"1": "CONFIRM 3", "2": "INFER 2"}
-    result = run(text, DOCUMENT)
-    meaning = decisions(result)["표현:깔끔하게"]
-    assert (meaning.action, meaning.value) == (Action.INFER, "표로 정리")
-    assert meaning.evidence[0].source is EvidenceSource.LLM
-    # 수정 범위는 잘못 짐작하면 안 되므로 묻되, 짐작한 값을 먼저 보여준다.
-    assert [q.slot for q in result.questions] == ["수정 범위"]
-    assert result.question.options[0] == "문장 표현까지"
-
-    llm.answer = {"1": "ASK", "2": "ASK"}
-    assert [q.slot for q in run(text, DOCUMENT).questions] == ["수정 범위", "표현:깔끔하게"]
-
-
 def test_taste_of_new_text_can_be_inferred_but_facts_are_asked(llm):
-    text = "동아리 회의 일정 잡는 메일 써줘"
-    llm.answer = {"1": "INFER 3", "2": "ASK", "3": "INFER 3"}
-    result = run(text, mode="generate")
+    llm.answer = {"1": "함께 일하는 동료", "2": "ASK"}
+    result = run("동아리 회의 일정 잡는 메일 써줘", mode="generate")
     sent = llm.calls[0][0]
     assert "누구에게" in sent and "날짜는 언제" not in sent
-    found = decisions(result)
-    assert (found["타겟"].value, found["분위기"].value) == ("함께 일하는 동료", "가볍고 친근하게")
-    assert [q.slot for q in result.questions] == ["날짜", "시간", "장소", "보내는 사람", "분량"]
+    target = decisions(result)["타겟"]
+    assert (target.action, target.value) == (Action.INFER, "함께 일하는 동료")
+    assert target.evidence[0].source is EvidenceSource.LLM
+    assert [q.slot for q in result.questions] == ["날짜", "시간", "장소", "보내는 사람", "분위기", "분량"]
 
 
-def test_requested_conditions_are_not_sent_or_changed(llm):
-    llm.answer = {"1": "INFER 1"}
-    result = run("이 글 3줄로 요약해줘", DOCUMENT)
+@pytest.mark.parametrize(("instruction", "asked"), [("메일 짧게 써줘", True), ("메일 써줘", False)])
+def test_length_is_inferred_only_from_a_hint(llm, instruction, asked):
+    llm.answer = "{}"
+    run(instruction, mode="generate")
+    assert ("어느 정도 길이" in llm.calls[0][0]) == asked
+
+
+@pytest.mark.parametrize("instruction", ["이 글 깔끔하게 고쳐줘", "이 글 3줄로 요약해줘", "말투 바꿔줘"])
+def test_meaning_and_scope_are_never_left_to_the_llm(llm, instruction):
+    with_llm = run(instruction, DOCUMENT)
     assert llm.calls == []
-    assert decisions(result)["분량"].value == "3줄"
+    assert with_llm.status == "completed" or with_llm.questions
 
 
-@pytest.mark.parametrize(
-    "answer",
-    [{"1": "CONFIRM 9", "2": "ASK"}, {"1": "ASK"}, "JSON이 아닌 답", "[]", OSError("꺼짐")],
-)
+@pytest.mark.parametrize("answer", [{"1": "없는 선택지", "2": "ASK"}, {"1": "ASK"}, "JSON이 아닌 답", "[]", OSError("꺼짐")])
 def test_bad_answers_fall_back_to_rules(llm, answer):
     llm.answer = answer
-    result = run("이 글 깔끔하게 고쳐줘", DOCUMENT)
-    assert [q.slot for q in result.questions] == ["수정 범위", "표현:깔끔하게"]
+    result = run("메일 써줘", mode="generate")
+    assert [q.slot for q in result.questions] == ["타겟", "보내는 사람", "핵심 내용", "분위기", "분량"]
 
 
 def test_judge_does_not_send_the_document(llm):
-    llm.answer = {"1": "ASK", "2": "ASK"}
-    run("이 글 깔끔하게 고쳐줘", DOCUMENT)
+    llm.answer = "{}"
+    run("이 자료를 바탕으로 메일 써줘", DOCUMENT)
     assert llm.calls and "비밀" not in llm.calls[0][0]
 
 
@@ -103,8 +92,12 @@ def test_classifier_picks_from_the_list(llm):
     classifier = OllamaClassifier()
     assert classifier.document_type("하루를 글로 남기고 싶어", "가" * 5000) == "일기"
     sent, options = llm.calls[0]
-    assert len(sent) < 1000  # 원본은 앞부분만 보낸다
-    assert options["format"]["properties"]["선택"]["enum"] == [*catalog.document_types(), "없음"]
+    assert len(sent) < 1100  # 원본은 앞부분만 보낸다
+    choices = options["format"]["properties"]["선택"]["enum"]
+    assert {*catalog.document_types(), "없음"} < set(choices)
+    assert all(choice in sent for choice in choices)  # 보기를 글로도 적어야 모델이 읽는다
+    llm.answer = {"선택": "강의자료"}
+    assert classifier.document_type("요약해줘", "세포는") is None  # 우리 목록에 없는 종류
     llm.answer = {"선택": "없음"}
     assert classifier.document_type("써줘", None) is None
     assert classifier.keyword("써줘", [TemplateKeyword(keyword="수업 요약")]) is None
@@ -152,6 +145,10 @@ def test_new_types(instruction, kind):
 
 def test_guides_use_real_options():
     """LLM 설명의 예시가 실제 보기와 어긋나지 않는지."""
-    kinds = {*catalog.document_types(), "없음"}
+    kinds = {*catalog.document_types(), *_OTHERS, "없음"}
     assert set(re.findall(r'"선택": "(.+?)"', catalog.guide("document_type"))) <= kinds
-    assert all(m in catalog.guide("intent") for m in catalog.ambiguous_expressions()["깔끔하게"].meanings)
+    questions = catalog.interview().questions.values()
+    plans = catalog.interview().kinds.values()
+    options = {"ASK", *(o for q in questions for o in q.options)}
+    options |= {o for k in plans for change in k.changes.values() for o in change.get("선택지", ())}
+    assert set(re.findall(r'"\d": "(.+?)"', catalog.guide("intent"))) <= options

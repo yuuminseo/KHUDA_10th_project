@@ -42,9 +42,8 @@ def decide(
 
     infer_only는 사용자가 템플릿을 골랐을 때 쓴다. 묻지 않고 추론하며, 추론할 수 없는 내용은 빈칸으로 둔다.
     """
-    is_known = _is_usable if infer_only else _is_sure
     specs = {spec.name: spec for spec in catalog.tasks()[prediction.task_type].slots}
-    unknown = {slot.slot: slot for slot in prediction.slots if not is_known(slot)}
+    unknown = {slot.slot: slot for slot in prediction.slots if not _is_known(slot)}
     vague = [slot for e in expressions if (slot := expression_slot(e)) in unknown]
     drawing = prediction.task_type == catalog.IMAGE
     if infer_only:
@@ -61,7 +60,7 @@ def decide(
         finished = any(
             s.value in specs[s.slot].final_options
             for s in prediction.slots
-            if s.slot in specs and is_known(s)
+            if s.slot in specs and _is_known(s)
         )
         chosen = [] if finished else [s for s in interview if s in unknown]
         asked = [*high, *vague, *chosen][:MAX_QUESTIONS]
@@ -69,7 +68,7 @@ def decide(
     decisions: list[SlotDecision] = []
     unresolved: list[str] = []
     for slot in prediction.slots:
-        if is_known(slot):
+        if _is_known(slot):
             decisions.append(_accept(slot))
         elif slot.slot in asked:
             decisions.append(
@@ -169,15 +168,8 @@ def is_guess(decision: SlotDecision) -> bool:
     return bool(decision.evidence) and all(e.source in guesses for e in decision.evidence)
 
 
-def _is_sure(slot: SlotPrediction) -> bool:
+def _is_known(slot: SlotPrediction) -> bool:
     return slot.value is not None and slot.confidence >= INFER_FROM
-
-
-def _is_usable(slot: SlotPrediction) -> bool:
-    """묻지 않을 때는 LLM이 확신하지 못한 값도 쓴다. 앞 글에서 온 날짜 같은 값은 여전히 쓰지 않는다."""
-    return _is_sure(slot) or (
-        slot.value is not None and any(e.source is EvidenceSource.LLM for e in slot.evidence)
-    )
 
 
 def _accept(slot: SlotPrediction) -> SlotDecision:
