@@ -137,7 +137,7 @@ def test_save_then_choose_a_template(server):
 
 def test_messages_go_to_a_file_without_a_window(monkeypatch, tmp_path):
     """pythonw로 켜면 sys.stdout과 sys.stderr가 None이다."""
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(server_module.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(sys, "argv", ["promptfit.server"])
     monkeypatch.setattr(sys, "stdout", None)
     monkeypatch.setattr(sys, "stderr", None)
@@ -150,4 +150,4 @@ def test_messages_go_to_a_file_without_a_window(monkeypatch, tmp_path):
     with pytest.raises(SystemExit):
         server_module.main()
     sys.stdout.close()
-    assert "준비" in (tmp_path / "PromptFit" / "server.log").read_text(encoding="utf-8")
+    assert "준비" in (tmp_path / ".promptfit" / "server.log").read_text(encoding="utf-8")

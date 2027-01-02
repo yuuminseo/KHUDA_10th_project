@@ -108,9 +108,9 @@ $link.Save()
 ```
 
 - **바로 켜기:** `Win + R`에 `shell:startup`을 입력해 폴더를 열고 **PromptFit**을 더블클릭합니다.
-- **끄기:** 작업 관리자의 **세부 정보**에서 `pythonw.exe`를 끝냅니다. 코드를 고친 뒤에는 껐다가 다시 켜야 반영됩니다.
+- **끄기:** 작업 관리자의 **세부 정보**에서 `pythonw`로 시작하는 프로세스를 끝냅니다. 코드를 고친 뒤에는 껐다가 다시 켜야 반영됩니다.
 - **그만두기:** 같은 폴더에서 **PromptFit** 바로 가기를 지웁니다.
-- **기록:** `%LOCALAPPDATA%\PromptFit\server.log`에 남습니다.
+- **기록:** `%USERPROFILE%\.promptfit\server.log`에 남습니다.
 
 ## 파일
 

@@ -5,7 +5,6 @@
 
 import argparse
 import json
-import os
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -193,8 +192,11 @@ def _warm_up(model: str) -> None:
 
 
 def _log_to_file() -> None:
-    """창 없이(pythonw) 켜면 출력할 곳이 없어 오류가 나므로 파일에 남긴다."""
-    path = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "PromptFit" / "server.log"
+    """창 없이(pythonw) 켜면 출력할 곳이 없어 오류가 나므로 파일에 남긴다.
+
+    AppData는 Microsoft Store판 파이썬이 다른 폴더로 돌려 찾기 어려우므로 쓰지 않는다.
+    """
+    path = Path.home() / ".promptfit" / "server.log"
     path.parent.mkdir(parents=True, exist_ok=True)
     mode = "a" if path.exists() and path.stat().st_size < MAX_LOG else "w"
     sys.stdout = sys.stderr = path.open(mode, encoding="utf-8", buffering=1)
