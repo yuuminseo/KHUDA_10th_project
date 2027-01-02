@@ -33,9 +33,12 @@ _NEEDS_CLAUSE = set("날 때 일 것 점 순간 하루 이유 이야기 얘기 �
 
 class RuleJudge:
     def predict(self, intent_input: IntentInput) -> IntentPrediction:
-        task_type, confidence = find_task(
-            intent_input.instruction, intent_input.has_document, intent_input.mode
-        )
+        if intent_input.task_type:
+            task_type, confidence = intent_input.task_type, intent_input.task_confidence
+        else:
+            task_type, confidence = find_task(
+                intent_input.instruction, intent_input.has_document, intent_input.mode
+            )
         if task_type == catalog.IMAGE:
             return IntentPrediction(
                 task_type=task_type,

@@ -24,6 +24,8 @@ def build_intent_input(
         instruction=request.instruction,
         has_document=request.document is not None,
         mode=request.mode,
+        task_type=analysis.task_type,
+        task_confidence=analysis.task_confidence,
         document_type=analysis.document_type,
         document_tone=analysis.document_tone,
         explicit_slots=analysis.explicit_slots,

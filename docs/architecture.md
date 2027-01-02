@@ -8,7 +8,9 @@ flowchart TD
     S --> A[1. 입력 분석<br/>analysis.py]
     A --> M[(메모리 검색<br/>memory/)]
     M --> C[2. 모델 입력 구성<br/>context.py]
-    C --> N[3. 의도 판단<br/>intent/]
+    C --> N[3. 의도 판단<br/>intent/rules.py]
+    N -.->|확실하지 않을 때만, 선택| X[로컬 LLM이 목록에서 고름<br/>intent/choice.py]
+    X -.-> N
     N --> D[4. 행동 결정<br/>decision.py]
     D -->|ASK| Q[사용자에게 질문<br/>app/]
     Q -->|답변| D
@@ -53,6 +55,7 @@ flowchart TD
 | --- | --- | --- |
 | `memory/in_memory.py` (끄면 사라짐) | 메모리 파트의 저장소 | `PromptPipeline(memory=...)` |
 | `pipeline/intent/rules.py` | 학습한 소형 모델 (`intent/model.py`) | `PromptPipeline(judge=...)` |
+| `OllamaChooser` (로컬 LLM) | 학습한 소형 모델이나 다른 모델 | `PromptPipeline(chooser=...)` |
 | `OllamaRefiner` (로컬 LLM) | 외부 API나 다른 모델 | `PromptPipeline(refiner=...)` |
 | `OllamaJudge` (로컬 LLM) | 외부 API나 다른 모델 | `PromptServer.judge` |
 
@@ -61,6 +64,7 @@ flowchart TD
 동작 규칙:
 
 - 모호한 표현은 사전(`lexicon/ambiguous.json`)으로 찾습니다. 사전에 없어도 "~하게 고쳐 줘"처럼 방식을 나타내는 말은 후보로 잡아 뜻을 직접 입력받습니다. 뜻이 정해지면 지시문의 그 자리를 고칩니다(`pipeline/expressions.py`).
+- 의도 판단은 규칙이 먼저 합니다. 원문 수정에서 규칙이 작업 유형을 확신하지 못하거나 수정 범위를 못 찾았고, 지시에 단서가 될 말이 남아 있을 때만 로컬 LLM에 묻습니다(`intent/choice.py`). LLM은 정해진 목록에서 고르기만 하며, 모르면 규칙대로 진행합니다. 고른 값은 추론으로만 쓰고 저장하지 않습니다. 작업까지 짐작한 요청의 수정 범위와 "맞춤법만"은 짐작한 대로 쓰지 않고 묻습니다. 신뢰도 0.7은 정해 둔 값이며 모델이 계산한 확률이 아닙니다. 보내는 설명은 `resources/intent/`에 있습니다.
 - 2차 LLM은 사전이 처리하지 못한 말이 남았을 때만 부르고, 지침을 더할 수만 있습니다. 정해진 조건은 바꾸지 못하며, 지시에 없던 수치나 위치가 든 지침은 버립니다. LLM에 보내는 설명은 `resources/refine.md`에 있습니다.
 - 답변 검사는 숫자, 분량, 문장 끝을 규칙으로 비교하고(`answer_check.py`), 원본과 다른 문장만 LLM에 하나씩 물어 원본에 근거하는지 확인합니다(`judge.py`). 이때는 원본 문서를 LLM에 보내므로 외부 API로 바꿀 때 주의합니다. 답변을 고치지는 않습니다.
 - 글 생성과 원문 수정 모두 AI 특유의 딱딱한 문체를 막는 기준을 자동으로 넣습니다(`resources/style.json`). 글 종류와 정한 조건에 어긋나는 기준은 빼며, 맞춤법만 고칠 때는 넣지 않습니다.
@@ -93,5 +97,5 @@ flowchart TD
 
 ## 정할 것
 
-1. **애매한 작업 유형:** "정리해 줘"는 교정일 수도 요약일 수도 있습니다. 지금은 요약으로 보고 확인이 필요하다고 표시합니다. 메모리로 구분할지, 사용자에게 물을지 정해야 합니다.
+1. **애매한 작업 유형:** "정리해 줘"는 교정일 수도 요약일 수도 있습니다. 단서가 있으면 로컬 LLM이 고르고, 없으면 요약으로 본 뒤 화면에서 바꿀 수 있게 합니다. 메모리로 구분할지 정해야 합니다.
 2. **의도 판단 모델 학습 담당:** `training/`을 맡을 사람이 필요합니다.

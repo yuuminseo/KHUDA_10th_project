@@ -43,6 +43,9 @@ class PromptRequest(Contract):
     mode: PromptMode | None = Field(
         default=None, description="사용자가 고른 기능. None이면 지시문을 보고 정한다."
     )
+    task_type: NonEmptyStr | None = Field(
+        default=None, description="사용자가 확인 화면에서 고른 작업 유형(교정, 요약, 어조 변환)"
+    )
     conversation_id: NonEmptyStr | None = None
     use_memory: bool = Field(
         default=True, description="False면 메모리를 검색하거나 저장하지 않는다. 평가의 비교 방식에도 쓴다."
@@ -56,6 +59,10 @@ class IntentInput(Contract):
     instruction: NonEmptyStr
     has_document: bool = Field(default=False, description="고치거나 참고할 원본 글이 있는지")
     mode: PromptMode | None = Field(default=None, description="사용자가 고른 기능")
+    task_type: NonEmptyStr | None = Field(
+        default=None, description="먼저 정한 작업 유형. None이면 판단기가 정한다."
+    )
+    task_confidence: Score = 1
     document_type: NonEmptyStr | None = None
     document_tone: NonEmptyStr | None = None
     explicit_slots: dict[NonEmptyStr, NonEmptyStr] = Field(
@@ -71,6 +78,7 @@ class EvidenceSource(StrEnum):
     REQUEST = "request"  # 현재 지시
     DOCUMENT = "document"  # 원본 글
     MEMORY = "memory"  # 사용자 메모리
+    MODEL = "model"  # 로컬 LLM이 지시를 읽고 고른 값
     DEFAULT = "default"  # 안전한 기본값
     USER_ANSWER = "user_answer"  # 확인 질문에 대한 답변
 
@@ -107,7 +115,7 @@ class IntentPrediction(Contract):
 
 class Action(StrEnum):
     CONFIRM = "confirm"  # 요청, 원본 글, 사용자 답변에서 확인된 값
-    INFER = "infer"  # 메모리나 기본값 등으로 추론한 값
+    INFER = "infer"  # 메모리, 로컬 LLM, 기본값 등으로 추론한 값
     ASK = "ask"  # 사용자에게 질문할 조건
 
 

@@ -44,7 +44,7 @@ def validate(
             issues.append(
                 ValidationIssue(slot=slot, message=f'요청에 적은 "{requested}"와 다르게 반영됐습니다.')
             )
-    if task_type not in (catalog.WRITING, catalog.IMAGE) and request.document is None:
+    if task_type in catalog.EDITING and request.document is None:
         issues.append(
             ValidationIssue(message="원본 문서를 찾지 못했습니다. 문서와 지시문을 함께 넣어 주세요.")
         )

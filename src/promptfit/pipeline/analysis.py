@@ -56,9 +56,13 @@ class Analysis:
 
 
 def analyze(
-    instruction: str, document: str | None = None, mode: PromptMode | None = None
+    instruction: str,
+    document: str | None = None,
+    mode: PromptMode | None = None,
+    task: tuple[str, float] | None = None,
 ) -> Analysis:
-    task_type, task_confidence = find_task(instruction, document is not None, mode)
+    """task는 이미 정한 작업 유형과 신뢰도. 없으면 규칙으로 찾는다."""
+    task_type, task_confidence = task or find_task(instruction, document is not None, mode)
     if task_type == catalog.IMAGE:
         return _analyze_image(instruction, task_confidence)
     document_type = find_document_type(instruction) or (
@@ -230,7 +234,7 @@ def _is_new_text(instruction: str) -> bool:
 
 
 def _find_editing(instruction: str) -> tuple[str, float] | None:
-    editing = [t for t in catalog.tasks().values() if t.task_type not in (catalog.WRITING, catalog.IMAGE)]
+    editing = [t for t in catalog.tasks().values() if t.task_type in catalog.EDITING]
     for task in editing:
         if task.pattern.search(instruction):
             return task.task_type, 1.0

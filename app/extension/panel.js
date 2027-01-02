@@ -3,9 +3,12 @@ const SOURCES = {
   request: "지시",
   document: "원본 문서",
   memory: "메모리",
+  model: "로컬 LLM",
   default: "기본값",
   user_answer: "답변",
 };
+
+const TASKS = { 교정: "다듬기", 요약: "요약하기", "어조 변환": "말투 바꾸기" };
 
 const STYLE = `
 :host { all: initial; --accent: #1f5fbf; --accent-dark: #194f9f; --accent-soft: #eaf0f8; }
@@ -124,6 +127,7 @@ let mode = "generate";
 const topics = { generate: "", image: "" }; // 어떤 글이나 이미지를 만들지
 let imageTarget = composer.target === "claude" ? "gpt" : composer.target; // Claude는 이미지를 만들지 못한다.
 let source = { document: "", instruction: "" }; // 원문 수정: 고칠 글과 지시문
+let chosenTask = null; // 도구가 잘못 이해했을 때 사용자가 고른 작업: { instruction, task }
 let answers = {}; // 질문에 답한 값
 let asked = ""; // 이 답을 받은 요청. 요청이 바뀌면 앞 글의 날짜나 장소가 섞이지 않게 답을 비운다.
 let taken = ""; // 입력창에서 마지막으로 가져온 글
@@ -228,6 +232,7 @@ function run() {
     mode === "revise"
       ? { instruction: source.instruction.trim(), document: source.document.trim() }
       : { instruction: topics[mode].trim() };
+  if (mode === "revise" && chosenTask?.instruction === fields.instruction) fields.task_type = chosenTask.task;
   const wanted = JSON.stringify([mode, fields]);
   if (wanted !== asked) answers = {};
   asked = wanted;
@@ -344,7 +349,7 @@ function showRevise(warning = null) {
     documentBox,
     el("h3", { textContent: "어떻게 고칠까요?" }),
     instructionBox,
-    el("label", {}, llm, "로컬 LLM으로 보충 (몇 초 더 걸림)"),
+    el("label", {}, llm, "애매한 요청은 로컬 LLM으로 판단하고 보충 (몇 초 더 걸림)"),
     start,
   );
   (source.document ? instructionBox : documentBox).focus();
@@ -367,6 +372,28 @@ async function request(path, body) {
   if (reply.result?.status === "needs_answer") showQuestion(reply.result);
   else if (reply.result) showResult(reply.result, body.pending);
   else showStart(reply.offline ? OFFLINE : reply.error);
+}
+
+/** 규칙으로 작업을 확신하지 못했을 때, 어떻게 이해했는지 보여 주고 바꿀 수 있게 한다. */
+function taskPicker({ request: { task_type: chosen, instruction }, task_type: task, task_confidence: confidence }) {
+  if (!TASKS[task] || (confidence === 1 && !chosen)) return null;
+  const pick = (value) => {
+    if (value === task) return;
+    chosenTask = { instruction, task: value };
+    run();
+  };
+  return el(
+    "div",
+    { className: "tasks", role: "group", ariaLabel: "작업 유형" },
+    el("p", { className: "muted", textContent: "확실하지 않아 짐작한 작업입니다. 다르면 바꿔 주세요." }),
+    el(
+      "div",
+      { className: "row options targets" },
+      ...Object.entries(TASKS).map(([value, textContent]) =>
+        el("button", { textContent, ariaPressed: String(value === task), onclick: () => pick(value) }),
+      ),
+    ),
+  );
 }
 
 // --- 질문 ---
@@ -416,6 +443,7 @@ function showQuestion(pending, step = 0) {
   });
   const answered = questions.map((q, index) => [q, index]).filter(([q, index]) => index < step && answers[q.slot]);
   show(
+    step ? null : taskPicker(pending),
     questions.length > 1 ? el("p", { className: "muted", textContent: `질문 ${step + 1} / ${questions.length}` }) : null,
     questions.length > 1 ? el("progress", { max: questions.length, value: step + 1, ariaLabel: "질문 진행" }) : null,
     el("h3", { className: "question", textContent: text }),
@@ -534,6 +562,7 @@ function showResult(result, pending = null) {
           ? `글 생성${documentLength ? ` · 참고 자료 ${documentLength.toLocaleString()}자` : ""}`
           : `${result.task_type} · 원본 문서 ${documentLength ? `${documentLength.toLocaleString()}자` : "없음"}`,
     }),
+    taskPicker(result),
     el(
       "ul",
       {},

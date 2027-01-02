@@ -14,6 +14,7 @@ from .contracts.pipeline import (
     TargetModel,
 )
 from .memory.in_memory import InMemoryStore
+from .pipeline.intent.choice import OllamaChooser
 from .pipeline.refine import DEFAULT_MODEL, OllamaRefiner
 from .pipeline.runner import PromptPipeline
 
@@ -23,6 +24,7 @@ SOURCES = {
     EvidenceSource.REQUEST: "지시",
     EvidenceSource.DOCUMENT: "원본 문서",
     EvidenceSource.MEMORY: "메모리",
+    EvidenceSource.MODEL: "로컬 LLM",
     EvidenceSource.DEFAULT: "기본값",
     EvidenceSource.USER_ANSWER: "답변",
 }
@@ -44,7 +46,7 @@ def main() -> None:
         nargs="?",
         const=DEFAULT_MODEL,
         metavar="모델",
-        help=f"사전이 놓친 의도를 로컬 LLM(Ollama)으로 보충한다. 기본 모델: {DEFAULT_MODEL}",
+        help=f"애매한 요청을 로컬 LLM(Ollama)으로 판단하고, 사전이 놓친 의도를 보충한다. 기본 모델: {DEFAULT_MODEL}",
     )
     args = parser.parse_args()
     for stream in (sys.stdin, sys.stdout):
@@ -53,7 +55,8 @@ def main() -> None:
 
     document = args.document.read_text(encoding="utf-8").strip() if args.document else None
     refiner = OllamaRefiner(args.llm) if args.llm else None
-    pipeline = PromptPipeline(InMemoryStore(), refiner=refiner)
+    chooser = OllamaChooser(args.llm) if args.llm else None
+    pipeline = PromptPipeline(InMemoryStore(), refiner=refiner, chooser=chooser)
     what = "지시문을 쓰고" if args.mode in (PromptMode.GENERATE, PromptMode.IMAGE) else "원본 문서와 지시문을 함께 붙여넣고"
     print(f"{what}, 다음 줄에 {END}을 입력하세요.")
     print(f"바로 {END}을 입력하면 종료합니다. (정한 내용은 종료할 때까지 기억합니다)")

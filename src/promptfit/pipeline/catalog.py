@@ -187,6 +187,7 @@ LENGTH = "분량"
 PROOFREADING = "교정"
 TONE = "어조 변환"
 IMAGE = "이미지"
+EDITING = (PROOFREADING, SUMMARY, TONE)  # 원본 글을 고치는 작업
 
 
 @cache
@@ -250,6 +251,13 @@ def refine_guide() -> str:
 @cache
 def judge_guide() -> str:
     return _read("judge.md")
+
+
+@cache
+def choice_guide(name: str) -> str:
+    """로컬 LLM에 고르게 할 때 보내는 설명."""
+    names = {"작업": "task", "수정 범위": "scope"}
+    return _read(f"intent/{names[name]}.md")
 
 
 @cache

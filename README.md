@@ -54,7 +54,7 @@ uv run python -m promptfit --target claude
 
 ### 로컬 LLM으로 보충하기 (선택)
 
-사전이 놓친 의도("둘째 문단이 너무 길어" 등)를 이 컴퓨터에서 도는 LLM으로 보충할 수 있습니다. [Ollama](https://ollama.com/)를 설치하고 모델을 한 번 받아 둡니다.
+원문 수정에서 규칙이 확신하지 못하는 요청("결론만 뽑아줘" 등)을 판단하고, 사전이 놓친 의도("둘째 문단이 너무 길어" 등)를 보충하는 데 이 컴퓨터에서 도는 LLM을 쓸 수 있습니다. [Ollama](https://ollama.com/)를 설치하고 모델을 한 번 받아 둡니다.
 
 ```bash
 ollama pull qwen3:4b-instruct

@@ -15,6 +15,7 @@ from .contracts.answer import AnswerCheckRequest, SentenceCheck, SentenceCheckRe
 from .contracts.pipeline import Answer, NeedsAnswer, PromptRequest
 from .memory.in_memory import InMemoryStore
 from .pipeline.answer_check import check_answer, closest
+from .pipeline.intent.choice import OllamaChooser
 from .pipeline.judge import JudgeUnavailable, OllamaJudge
 from .pipeline.refine import DEFAULT_MODEL, OllamaRefiner, RefineInput, RefinerUnavailable
 from .pipeline.runner import PromptPipeline
@@ -26,6 +27,7 @@ MAX_BODY = 2_000_000
 PATHS = ("/split", "/run", "/resume", "/check", "/check/sentence")
 # 크롬은 확장 프로그램의 요청이 30초를 넘으면 끊는다. 그 전에 사전만으로 만든 결과를 돌려준다.
 LLM_TIMEOUT = 25
+CHOICE_TIMEOUT = 20  # 의도 판단이 실패하면 뒤의 LLM은 부르지 않는다.
 
 
 class RunBody(BaseModel):
@@ -59,7 +61,9 @@ class PromptServer(ThreadingHTTPServer):
         memory = InMemoryStore()  # 두 파이프라인이 같은 메모리를 쓴다.
         self.refiner = OllamaRefiner(model, timeout=LLM_TIMEOUT)
         self.judge = OllamaJudge(model, timeout=LLM_TIMEOUT)
-        self._with_llm = PromptPipeline(memory, refiner=self.refiner)
+        self._with_llm = PromptPipeline(
+            memory, refiner=self.refiner, chooser=OllamaChooser(model, timeout=CHOICE_TIMEOUT)
+        )
         self._without_llm = PromptPipeline(memory)
 
     def handle_body(self, path: str, body: bytes) -> BaseModel:

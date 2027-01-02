@@ -14,11 +14,12 @@ from ..contracts.pipeline import (
     ValidationIssue,
 )
 from . import catalog
-from .analysis import Analysis, analyze, leftover
+from .analysis import Analysis, analyze, find_task, leftover
 from .assembly import assemble, directives, known_meanings, revised_instruction
 from .context import build_intent_input, memory_query
 from .decision import decide, default_decision, drop_conflicts
 from .intent import IntentJudge
+from .intent.choice import Chooser, ChooserUnavailable, fill_scope, pick_task
 from .intent.rules import RuleJudge
 from .refine import RefineInput, Refiner, RefinerUnavailable, accept
 from .splitting import split_request
@@ -33,18 +34,32 @@ class PromptPipeline:
         memory: MemoryStore,
         judge: IntentJudge | None = None,
         refiner: Refiner | None = None,
+        chooser: Chooser | None = None,
     ) -> None:
         self._memory = memory
         self._judge = judge or RuleJudge()
         self._refiner = refiner  # None이면 사전만 사용한다.
+        self._chooser = chooser  # None이면 규칙만으로 판단한다.
 
     def run(self, request: PromptRequest) -> PipelineResult:
         request = split_request(request)
-        analysis = analyze(request.instruction, request.document, request.mode)
+        chooser = self._chooser
+        task = _task(request)
+        if chooser:
+            try:
+                task = pick_task(chooser, request.instruction, task)
+            except ChooserUnavailable:
+                chooser = None  # 규칙으로 판단한 대로 이어 간다.
+        analysis = analyze(request.instruction, request.document, request.mode, task)
         memories = (
             self._memory.search(memory_query(request, analysis)) if request.use_memory else []
         )
         prediction = self._judge.predict(build_intent_input(request, analysis, memories))
+        if chooser:
+            try:
+                prediction = fill_scope(chooser, request.instruction, analysis, prediction)
+            except ChooserUnavailable:
+                chooser = None
         result = decide(
             prediction,
             analysis.document_type,
@@ -70,6 +85,7 @@ class PromptPipeline:
             prediction.task_confidence,
             result.decisions,
             result.unresolved_slots,
+            llm_down=self._chooser is not None and chooser is None,
         )
 
     def resume(self, pending: NeedsAnswer, *answers: Answer) -> PipelineResult:
@@ -77,7 +93,8 @@ class PromptPipeline:
         if unasked := values.keys() - {q.slot for q in pending.questions}:
             raise ValueError(f"묻지 않은 조건에 답했습니다: {', '.join(unasked)}")
         request = pending.request
-        analysis = analyze(request.instruction, request.document, request.mode)
+        task = (pending.task_type, pending.task_confidence)
+        analysis = analyze(request.instruction, request.document, request.mode, task)
         finished = any(values.get(q.slot) in q.final_options for q in pending.questions)
         decisions: list[SlotDecision] = []
         skipped: list[str] = []
@@ -121,11 +138,12 @@ class PromptPipeline:
         decisions: tuple[SlotDecision, ...],
         unresolved_slots: tuple[str, ...],
         expressions: dict[str, str] | None = None,
+        llm_down: bool = False,
     ) -> Completed:
         revised = revised_instruction(request.instruction, decisions, task_type)
         decisions = drop_conflicts(decisions, task_type, revised)
         llm_directives, llm_issues = self._refine(
-            request.instruction, task_type, decisions, unresolved_slots
+            request.instruction, task_type, decisions, unresolved_slots, llm_down
         )
         prompt = assemble(
             request, task_type, decisions, unresolved_slots, analysis.document_type, llm_directives
@@ -151,9 +169,13 @@ class PromptPipeline:
         task_type: str,
         decisions: tuple[SlotDecision, ...],
         unresolved_slots: tuple[str, ...],
+        llm_down: bool,
     ) -> tuple[tuple[str, ...], tuple[ValidationIssue, ...]]:
-        if self._refiner is None or task_type in (catalog.WRITING, catalog.IMAGE):
+        if self._refiner is None or task_type not in catalog.EDITING:
             return (), ()  # 새로 만들 때 남은 말은 놓친 의도가 아니라 재료이므로 요청 그대로 전달한다.
+        final = {s.name: s.final_options for s in catalog.tasks()[task_type].slots}
+        if any(d.value in final.get(d.slot, ()) for d in decisions):
+            return (), ()  # "맞춤법만"이면 다른 지침을 더하지 않는다.
         meanings = known_meanings(decisions)
         missed = leftover(instruction, task_type, meanings)
         if not missed:
@@ -164,6 +186,8 @@ class PromptPipeline:
             directives=tuple(directives(decisions, unresolved_slots).values()),
         )
         try:
+            if llm_down:  # 방금 답하지 않은 LLM을 또 기다리지 않는다.
+                raise RefinerUnavailable
             return accept(self._refiner.refine(refine_input), refine_input), ()
         except RefinerUnavailable:
             message = "LLM을 쓰지 못해 사전으로 만든 지침만 넣었습니다."
@@ -204,3 +228,12 @@ class PromptPipeline:
                         **common,
                     )
                 )
+
+
+def _task(request: PromptRequest) -> tuple[str, float]:
+    """작업 유형과 신뢰도. 사용자가 화면에서 고른 것이 있으면 그대로 따른다."""
+    if request.task_type is None:
+        return find_task(request.instruction, request.document is not None, request.mode)
+    if request.task_type not in catalog.EDITING:
+        raise ValueError(f"고를 수 없는 작업 유형입니다: {request.task_type}")
+    return request.task_type, 1.0
