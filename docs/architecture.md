@@ -1,6 +1,25 @@
 # 구조와 역할 분담
 
-## 파이프라인
+## 확정한 흐름
+
+![과거 내역을 고르면 형식을 뽑고, 없으면 유형부터 분류한다](images/pipeline.png)
+
+파란 칸은 메모리 파트가 만듭니다.
+
+| 단계 | 하는 일 | 지금 코드 |
+| --- | --- | --- |
+| 사용자가 프롬프트 개선 요청 | 원본 문서와 지시문을 받음 | `app/extension`, `splitting.py` |
+| 과거 내역 검색 (메모리) | 현재 입력과 비슷한 과거 입력을 IndexedDB에서 찾음 | 임시로 서버의 `InMemoryTemplates`와 `reuse.py` |
+| 후보 제시와 선택 (메모리) | 과거 출력 요약과 함께 보여 주고 고르게 함 | `panel.js`의 템플릿 고르기 화면 |
+| EXTRACT (메모리) | 고른 내역에서 길이, 구조, 말투만 뽑고 내용은 버림 | 임시로 템플릿의 조건과 결과문을 가져옴(`runner.py`). 결과문을 예시로 넣으므로 내용도 따라감 |
+| 유형 분류 | 작업 유형과 글 종류를 정함 | `analysis.py`, `intent/choice.py`, `classify.py` |
+| 모호한 표현 사전 | 뜻이 여러 가지인 말을 찾음 | `expressions.py`, `lexicon/ambiguous.json` |
+| 부족한 정보 판단 | 조건마다 ASK / CONFIRM / INFER를 정함 | `intent/rules.py`, `decision.py` |
+| 프롬프트 재조립 | 완성된 프롬프트를 화면에 보여 줌 | `assembly.py`, `validation.py`, `panel.js` |
+
+내역을 고르면 유형 분류와 표현 사전을 건너뛰고, 고르지 않았거나 내역이 없으면 유형 분류부터 합니다. 두 갈래 모두 부족한 정보 판단으로 이어집니다.
+
+## 세부 흐름
 
 ```mermaid
 flowchart TD
