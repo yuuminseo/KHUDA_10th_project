@@ -1,7 +1,7 @@
 """전체 흐름 실행: 1~6단계를 연결하고, 질문이 필요하면 멈췄다가 답변을 받아 재개한다.
 
-저장해 둔 템플릿이 요청에 맞으면 먼저 멈춰 고르게 한다(choose).
-고르면 묻지 않고 추론해 완성하고, 고르지 않으면 유형 분류부터 진행한다.
+작업 유형과 글 종류를 먼저 분류한 뒤, 같은 유형의 저장해 둔 템플릿이 요청에 맞으면 멈춰 고르게 한다(choose).
+고르면 템플릿의 조건(형식)만 가져와 묻지 않고 추론해 완성하고, 고르지 않으면 모호한 표현 사전으로 진행한다.
 """
 
 import logging
@@ -65,12 +65,13 @@ class PromptPipeline:
 
     def run(self, request: PromptRequest) -> PipelineResult:
         request = split_request(request)
-        analysis = _analyze(request, self._pick_task(request))
+        analysis = self._classify(request, _analyze(request, self._pick_task(request)))
         return self._offer(request, analysis) or self._start(request, analysis)
 
     def choose(self, pending: NeedsTemplate, template_id: str | None = None) -> PipelineResult:
         request = pending.request
-        analysis = _analyze(request, (pending.task_type, pending.task_confidence))
+        task = (pending.task_type, pending.task_confidence)
+        analysis = _analyze(request, task, pending.document_type)  # 다시 분류하지 않는다.
         template = next((t for t in pending.templates if t.id == template_id), None)
         if template is None:
             if template_id is not None:
@@ -78,8 +79,7 @@ class PromptPipeline:
             return self._start(request, analysis)
         if self._templates:
             self._templates.mark_used(request.user_id, template.id)
-        if analysis.document_type is None:
-            task = (analysis.task_type, analysis.task_confidence)
+        if analysis.document_type is None and template.document_type is not None:
             analysis = _analyze(request, task, template.document_type)
         return self._start(request, analysis, template)
 
@@ -109,7 +109,7 @@ class PromptPipeline:
     def _pick_task(self, request: PromptRequest) -> tuple[str, float]:
         """작업 유형과 신뢰도. 화면에서 고른 것, 규칙, LLM의 순서로 따른다.
 
-        템플릿은 작업 유형이 같은 것만 보여주므로 템플릿을 찾기 전에 정한다.
+        템플릿은 작업 유형과 글 종류가 같은 것만 보여주므로 템플릿을 찾기 전에 정한다.
         """
         if request.task_type is not None:
             if request.task_type not in catalog.EDITING:
@@ -130,7 +130,8 @@ class PromptPipeline:
             return None
         if FOLLOWUP.search(request.instruction):
             return None  # "다시 고쳐 줘"는 같은 대화에서 정한 조건을 이어 쓴다.
-        keywords = self._templates.keywords(request.user_id, analysis.task_type)
+        kinds = (analysis.task_type, analysis.document_type)
+        keywords = self._templates.keywords(request.user_id, *kinds)
         if not keywords:
             return None
         keyword = reuse.written_keyword(request.instruction, keywords)
@@ -145,19 +146,20 @@ class PromptPipeline:
                 keyword = reuse.similar_keyword(request.instruction, keywords)
         if keyword is None:
             return None
-        found = self._templates.search(request.user_id, keyword, analysis.task_type)
+        found = self._templates.search(request.user_id, keyword, *kinds)
         if not found:
             return None
         return NeedsTemplate(
             request=request,
             task_type=analysis.task_type,
             task_confidence=analysis.task_confidence,
+            document_type=analysis.document_type,
             keyword=keyword,
             templates=tuple(found),
         )
 
     def _classify(self, request: PromptRequest, analysis: Analysis) -> Analysis:
-        """사전에서 글 종류를 찾지 못했으면 LLM에 묻는다."""
+        """사전에서 글 종류를 찾지 못했으면 LLM에 묻는다. 템플릿을 찾기 전에 한 번만 한다."""
         if analysis.document_type is not None or self._classifier is None:
             return analysis
         try:
@@ -172,8 +174,6 @@ class PromptPipeline:
     def _start(
         self, request: PromptRequest, analysis: Analysis, template: SavedTemplate | None = None
     ) -> PipelineResult:
-        if template is None:
-            analysis = self._classify(request, analysis)
         memories = (
             self._memory.search(memory_query(request, analysis)) if request.use_memory else []
         )

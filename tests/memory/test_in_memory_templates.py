@@ -52,6 +52,17 @@ def test_only_own_templates_of_the_same_task(store):
     assert stolen.id != saved.id
 
 
+def test_document_type_must_match_unless_unknown(store):
+    report = store.save(draft(document_type="보고서"))
+    unknown = store.save(draft("5줄", document_type=None))
+    assert {t.id for t in store.search("u1", "수업 요약", "요약", "보고서")} == {report.id, unknown.id}
+    assert [t.id for t in store.search("u1", "수업 요약", "요약", "이메일")] == [unknown.id]
+    assert len(store.search("u1", "수업 요약", "요약")) == 2
+    assert [k.keyword for k in store.keywords("u1", "요약", "이메일")] == ["수업 요약"]
+    store.save(draft(keyword="회의록", document_type="보고서"))
+    assert [k.keyword for k in store.keywords("u1", "요약", "이메일")] == ["수업 요약"]
+
+
 def test_old_ones_are_deleted_per_keyword(store):
     first = store.save(draft("0줄"))
     second = store.save(draft("1줄"))

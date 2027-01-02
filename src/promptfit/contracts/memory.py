@@ -115,12 +115,22 @@ class TemplateKeyword(Contract):
 class TemplateStore(Protocol):
     """메모리 파트가 구현하고 파이프라인이 사용한다. 모두 해당 사용자의 것만 다룬다."""
 
-    def keywords(self, user_id: str, task_type: str) -> list[TemplateKeyword]:
-        """이 작업 유형의 템플릿이 있는 키워드를 최근에 쓴 순서로 반환한다."""
+    def keywords(
+        self, user_id: str, task_type: str, document_type: str | None = None
+    ) -> list[TemplateKeyword]:
+        """이 작업 유형과 글 종류의 템플릿이 있는 키워드를 최근에 쓴 순서로 반환한다.
+
+        글 종류는 요청과 템플릿 가운데 한쪽이라도 None이면 맞는 것으로 본다.
+        """
         ...
 
-    def search(self, user_id: str, keyword: str, task_type: str) -> list[SavedTemplate]:
-        """자주 쓴 것 2개와 최근 것 1개. 겹치면 그다음 것으로 채워 최대 3개를 반환한다."""
+    def search(
+        self, user_id: str, keyword: str, task_type: str, document_type: str | None = None
+    ) -> list[SavedTemplate]:
+        """자주 쓴 것 2개와 최근 것 1개. 겹치면 그다음 것으로 채워 최대 3개를 반환한다.
+
+        글 종류는 keywords()와 같은 방식으로 거른다.
+        """
         ...
 
     def save(self, draft: TemplateDraft, template_id: str | None = None) -> SavedTemplate:

@@ -6,7 +6,7 @@
 
 | 파트 | 구현하는 것 | 사용하는 것 |
 | --- | --- | --- |
-| 메모리 | `MemoryStore` (`search`, `save`), `TemplateStore` (`keywords`, `search`, `save`, `mark_used`) | `MemoryQuery`, `MemoryDraft`, `TemplateDraft` |
+| 메모리 | `MemoryStore` (`search`, `save`), `TemplateStore` (`keywords`, `search`, `save`, `mark_used`. `keywords`와 `search`는 작업 유형과 글 종류로 거름) | `MemoryQuery`, `MemoryDraft`, `TemplateDraft` |
 | 파이프라인 | `Pipeline` (`run`, `choose`, `resume`, `save_template`) | `MemoryStore`, `TemplateStore` |
 | 평가 | | `Pipeline`, `Completed.decisions` |
 | 모델 학습 | | `IntentInput` → `IntentPrediction` |
@@ -47,7 +47,7 @@ if user_wants_to_save(result):
 - 모든 `confirm`과 `infer`에는 근거(`evidence`)를 남깁니다. 메모리나 템플릿이 근거면 `memory_id`로 원문을 찾을 수 있습니다.
 - 사용자가 확인하지 않은 메모리(`user_confirmed=False`)는 후보로만 취급합니다.
 - `NeedsTemplate`과 `NeedsAnswer`의 `task_type`은 처음에 정한 작업 유형입니다. 이어 갈 때 다시 고르지 않습니다.
-- `NeedsTemplate`은 저장해 둔 템플릿을 쓸지 묻는 상태입니다. 템플릿을 고르면 질문 없이 `Completed`가 나오고, `template`에 고른 템플릿, `template_changed`에 갱신할지 물어야 하는지가 담깁니다.
+- `NeedsTemplate`은 저장해 둔 템플릿을 쓸지 묻는 상태입니다. `document_type`에 템플릿을 찾기 전에 분류한 글 종류가 담기고, `choose`에서 다시 분류하지 않습니다. 템플릿을 고르면 질문 없이 `Completed`가 나오고, `template`에 고른 템플릿, `template_changed`에 갱신할지 물어야 하는지가 담깁니다.
 - 템플릿의 `conditions`에는 다시 쓸 조건만 넣습니다. 기한, 핵심 내용처럼 그 글에만 맞는 조건과 기본값은 넣지 않습니다.
 - `document_type`은 처음에 정한 글 종류입니다. `resume`에서 다시 분류하지 않습니다.
 - `use_memory=False`면 메모리와 템플릿을 검색하지도 자동으로 저장하지도 않습니다. 대화별 끄기와 "메모리 없이 보완한 방식" 평가에 함께 씁니다.

@@ -94,23 +94,38 @@ def test_declining_runs_the_normal_pipeline(templates):
     classifier = FakeClassifier()
     pipeline = build(templates, classifier=classifier)
     save_summary(pipeline)
-    offer = pipeline.run(request("이 강의자료 깔끔하게 요약해줘"))
     classifier.calls.clear()
+    offer = pipeline.run(request("이 강의자료 깔끔하게 요약해줘"))
     pending = pipeline.choose(offer)
     assert pending.status == "needs_answer"
     assert [q.slot for q in pending.questions] == ["분량", "표현:깔끔하게"]
+    # 글 종류는 템플릿을 찾기 전에 한 번만 분류한다.
     assert classifier.calls == ["document_type"]
     assert templates.search("u1", "수업 요약", "요약")[0].use_count == 0
 
 
-def test_template_choice_skips_classification(templates):
+def test_classification_comes_before_templates(templates):
     classifier = FakeClassifier(keyword="수업 요약")
     pipeline = build(templates, classifier=classifier)
     saved = save_summary(pipeline)
     classifier.calls.clear()
     offer = pipeline.run(request("3주차 필기 요약해줘"))
+    assert classifier.calls == ["document_type", "keyword"]
     assert pipeline.choose(offer, saved.id).status == "completed"
-    assert classifier.calls == ["keyword"]
+    assert classifier.calls == ["document_type", "keyword"]
+
+
+def test_only_templates_of_the_same_document_type_are_offered(templates):
+    classifier = FakeClassifier(document_type="보고서")
+    pipeline = build(templates, classifier=classifier)
+    saved = save_summary(pipeline)
+    assert saved.document_type == "보고서"
+    offer = pipeline.run(request())
+    assert (offer.status, offer.document_type) == ("needs_template", "보고서")
+    # 고른 뒤에도 분류한 글 종류를 그대로 쓴다.
+    assert pipeline.choose(offer, saved.id).document_type == "보고서"
+    classifier.answers["document_type"] = "이메일"
+    assert pipeline.run(request()).status != "needs_template"
 
 
 def test_current_request_beats_template_and_asks_to_update(templates):

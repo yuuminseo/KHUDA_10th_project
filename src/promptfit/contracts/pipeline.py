@@ -199,6 +199,9 @@ class NeedsTemplate(Contract):
     request: PromptRequest
     task_type: NonEmptyStr
     task_confidence: Score
+    document_type: NonEmptyStr | None = Field(
+        default=None, description="템플릿을 찾기 전에 분류한 글 종류. 고른 뒤에 다시 분류하지 않는다."
+    )
     keyword: NonEmptyStr
     templates: tuple[SavedTemplate, ...] = Field(min_length=1)
 

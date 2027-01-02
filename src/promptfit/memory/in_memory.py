@@ -73,10 +73,12 @@ class InMemoryTemplates:
     def __init__(self) -> None:
         self._items: dict[str, SavedTemplate] = {}
 
-    def keywords(self, user_id: str, task_type: str) -> list[TemplateKeyword]:
+    def keywords(
+        self, user_id: str, task_type: str, document_type: str | None = None
+    ) -> list[TemplateKeyword]:
         groups: dict[str, list[SavedTemplate]] = {}
         for item in self._recent(user_id):
-            if item.task_type == task_type:
+            if _fits(item, task_type, document_type):
                 groups.setdefault(_same(item.keyword), []).append(item)
         return [
             TemplateKeyword(
@@ -86,8 +88,10 @@ class InMemoryTemplates:
             for items in groups.values()
         ]
 
-    def search(self, user_id: str, keyword: str, task_type: str) -> list[SavedTemplate]:
-        recent = [i for i in self._recent(user_id, keyword) if i.task_type == task_type]
+    def search(
+        self, user_id: str, keyword: str, task_type: str, document_type: str | None = None
+    ) -> list[SavedTemplate]:
+        recent = [i for i in self._recent(user_id, keyword) if _fits(i, task_type, document_type)]
         # 정렬은 순서를 유지하므로, 사용 횟수가 같으면 최근 것이 앞에 온다.
         frequent = sorted(recent, key=lambda i: i.use_count, reverse=True)[:FREQUENT]
         return frequent + [i for i in recent if i not in frequent][:RECENT]
@@ -138,6 +142,13 @@ class InMemoryTemplates:
             ),
             None,
         )
+
+
+def _fits(item: SavedTemplate, task_type: str, document_type: str | None) -> bool:
+    """작업 유형은 같아야 하고, 글 종류는 한쪽이라도 모르면 맞는 것으로 본다."""
+    if item.task_type != task_type:
+        return False
+    return None in (document_type, item.document_type) or item.document_type == document_type
 
 
 def _same(keyword: str) -> str:
