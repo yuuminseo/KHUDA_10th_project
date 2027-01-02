@@ -120,7 +120,7 @@ class AmbiguousExpression(_Resource):
 
 
 class MeaningSlot(_Resource):
-    """뜻이 길이, 구조, 말투 조건의 값 하나와 같다. 예: 해요체로 -> 말투 "~해요 체"."""
+    """뜻이 조건의 값 하나와 같다. 예: 해요체로 -> 말투 "~해요 체", 번역투를 고쳐서 -> 중점 사항 "번역투"."""
 
     slot: str = Field(alias="조건")
     value: str = Field(alias="값")
