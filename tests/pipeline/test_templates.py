@@ -60,12 +60,6 @@ def test_examples_match_the_chosen_condition(model):
     assert "example" not in prompt_for(model, "문단 구성도 고쳐줘")
 
 
-@pytest.mark.parametrize("model", ["claude", "gpt", "gemini"])
-def test_new_text_has_no_leftover_document_section(model):
-    prompt = prompt_for(model, "신입생에게 보낼 동아리 홍보 글 A4 1장으로 써줘", document=None)
-    assert not any(part in prompt for part in ("<document>", "<context>", "원본 문서", "example"))
-
-
 def test_every_example_can_be_chosen():
     for task in catalog.tasks().values():
         slots = {spec.name: {*spec.options, *spec.defaults.values()} for spec in task.slots}

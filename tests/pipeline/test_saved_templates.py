@@ -155,15 +155,13 @@ def test_memory_off_or_other_user_sees_no_template(templates):
 
 def test_facts_of_the_last_text_are_not_reused(templates):
     pipeline = build(templates)
-    text = "동아리 회의 일정 잡는 메일 써줘"
-    pending = pipeline.run(request(text, "old", None, mode="generate"))
-    done = finish(pipeline, pending, 날짜="1월 15일", 시간="오후 3시", **{"보내는 사람": "김하늘"})
-    saved = pipeline.save_template(done, "동아리 메일")
-    assert set(saved.conditions) == {"타겟", "분위기", "분량"}
-    again = pipeline.choose(pipeline.run(request(text, "new", None, mode="generate")), saved.id)
-    assert "1월 15일" not in again.prompt
-    assert {"날짜", "시간", "장소"} <= set(again.unresolved_slots)
-    assert "[날짜]" in again.prompt
+    text = "금요일까지 내야 하는 보고서야. 문장 표현까지 고쳐줘"
+    done = finish_any(pipeline, pipeline.run(request(text, "old")))
+    assert values(done)["기한"] == "금요일"
+    saved = pipeline.save_template(done, "보고서 교정")
+    assert "기한" not in saved.conditions and saved.conditions["수정 범위"] == "문장 표현까지"
+    again = pipeline.choose(pipeline.run(request("보고서 교정해줘", "new")), saved.id)
+    assert "금요일" not in again.prompt
 
 
 def test_followup_keeps_using_the_chosen_template(templates):
@@ -174,27 +172,10 @@ def test_followup_keeps_using_the_chosen_template(templates):
     assert (followup.status, values(followup)["분량"]) == ("completed", "3줄 이내")
 
 
-def test_image_template_keeps_the_look_only(templates):
-    pipeline = build(templates)
-    fields = {"document": None, "mode": "image", "target_model": "gpt"}
-    text = "동아리 홍보 포스터 예쁘게 만들어줘"
-    pending = pipeline.run(request(text, "old", **fields))
-    done = pipeline.resume(
-        pending, *(Answer(slot=q.slot, value=q.options[0] if q.options else "신입 모집") for q in pending.questions)
-    )
-    saved = pipeline.save_template(done, "동아리 포스터", "답변")
-    assert saved.conditions and not {"넣을 글자", "대상"} & set(saved.conditions)
-    again = pipeline.choose(pipeline.run(request(text, "new", **fields)), saved.id)
-    assert again.status == "completed" and "신입 모집" not in again.prompt
-    assert values(again).items() >= saved.conditions.items()
-
-
 @pytest.mark.parametrize("target", ["claude", "gpt", "gemini"])
-@pytest.mark.parametrize("mode", ["generate", "revise"])
-def test_result_text_is_used_as_an_example(templates, target, mode):
+def test_result_text_is_used_as_an_example(templates, target):
     pipeline = build(templates)
-    instruction, document = ("동아리 홍보 글 써줘", None) if mode == "generate" else ("강의자료 요약해줘", DOCUMENT)
-    fields = {"document": document, "mode": mode, "target_model": target}
+    instruction, fields = "강의자료 요약해줘", {"target_model": target}
     first = finish_any(pipeline, pipeline.run(request(instruction, "old", **fields)))
     assert "previous_result" not in first.prompt
     long_answer = "전에 쓴 문장입니다. " * 300
@@ -226,17 +207,17 @@ def test_unknown_template_id_is_rejected_and_offer_survives_json(templates):
 def test_classified_type_is_kept_after_questions(templates):
     classifier = FakeClassifier(document_type="이메일")
     pipeline = build(templates, classifier=classifier)
-    pending = pipeline.run(request("회사에 결석 알리는 글 써줘", document=None))
+    pending = pipeline.run(request("이 글 다듬어줘"))
     assert pending.document_type == "이메일"
     done = pipeline.resume(pending)
-    assert done.document_type == "이메일" and "한국어 이메일 작성" in done.prompt
+    assert done.document_type == "이메일" and "한국어 이메일 교정" in done.prompt
     assert classifier.calls == ["document_type"]
 
 
 def test_dictionary_type_needs_no_llm(templates):
     classifier = FakeClassifier(document_type="편지")
     pipeline = build(templates, classifier=classifier)
-    assert pipeline.run(request("기후 변화 보고서 써줘", document=None)).document_type == "보고서"
+    assert pipeline.run(request("이 보고서 다듬어줘")).document_type == "보고서"
     assert classifier.calls == []
 
 

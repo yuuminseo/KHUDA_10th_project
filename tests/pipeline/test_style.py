@@ -1,4 +1,4 @@
-"""문체 기준이 두 기능에 모두 들어가고, 글 종류나 정한 조건과 부딪히지 않는지 확인한다."""
+"""문체 기준이 모든 템플릿에 들어가고, 글 종류나 정한 조건과 부딪히지 않는지 확인한다."""
 
 import pytest
 
@@ -20,7 +20,6 @@ def prompt(instruction, document=DOCUMENT, model="claude", **answers):
             instruction=instruction,
             document=document,
             target_model=model,
-            mode="revise" if document else "generate",
         )
     )
     if isinstance(result, NeedsAnswer):
@@ -31,11 +30,8 @@ def prompt(instruction, document=DOCUMENT, model="claude", **answers):
 
 
 @pytest.mark.parametrize("model", ["claude", "gpt", "gemini"])
-@pytest.mark.parametrize(
-    ("instruction", "document"), [("이 보고서 고쳐줘", DOCUMENT), ("기후 변화 보고서 써줘", None)]
-)
-def test_every_template_has_the_guide(model, instruction, document):
-    text = prompt(instruction, document, model)
+def test_every_template_has_the_guide(model):
+    text = prompt("이 보고서 고쳐줘", DOCUMENT, model)
     assert DIRECT in text and SHORT_FORM in text and SAMPLE in text
     assert "$" not in text
 
@@ -53,8 +49,8 @@ def test_guide_does_not_fight_the_chosen_conditions():
 
 
 def test_guide_fits_the_kind_of_text():
-    mail = prompt("교수님께 과제 기한 연장 부탁하는 메일 써줘", None)
+    mail = prompt("이 메일 고쳐줘")
     assert "바쁘신 와중에" in mail and "동아리방" in mail
-    assert "광고 문구" not in mail and "원문에 이미" not in mail
-    assert "광고 문구" in prompt("카페 신메뉴 홍보 인스타 글 써줘", None)
-    assert "컵라면" in prompt("친구 결혼식 축사 써줘", None)
+    assert "광고 문구" not in mail and "원문에 이미" in mail
+    assert "광고 문구" in prompt("이 인스타 글 고쳐줘")
+    assert "컵라면" in prompt("이 축사 고쳐줘")

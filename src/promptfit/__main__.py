@@ -10,14 +10,12 @@ from .contracts.pipeline import (
     EvidenceSource,
     NeedsAnswer,
     NeedsTemplate,
-    PromptMode,
     PromptRequest,
     TargetModel,
 )
 from .memory.in_memory import InMemoryStore, InMemoryTemplates
 from .pipeline.classify import OllamaClassifier
 from .pipeline.intent.choice import OllamaChooser
-from .pipeline.intent.llm import OllamaIntentJudge
 from .pipeline.refine import DEFAULT_MODEL, OllamaRefiner
 from .pipeline.runner import PromptPipeline
 
@@ -27,7 +25,6 @@ SOURCES = {
     EvidenceSource.REQUEST: "지시",
     EvidenceSource.DOCUMENT: "원본 문서",
     EvidenceSource.MEMORY: "메모리",
-    EvidenceSource.LLM: "LLM 추론",
     EvidenceSource.DEFAULT: "기본값",
     EvidenceSource.USER_ANSWER: "답변",
 }
@@ -37,19 +34,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m promptfit", description=__doc__)
     parser.add_argument("--target", type=TargetModel, choices=list(TargetModel), default="gpt")
     parser.add_argument("--document", type=Path, help="원본 문서(UTF-8 텍스트 파일). 이때는 지시문만 입력한다")
-    parser.add_argument(
-        "--mode",
-        type=PromptMode,
-        choices=list(PromptMode),
-        help="generate는 글 생성, revise는 원문 수정, image는 이미지 생성. 없으면 지시문을 보고 정한다",
-    )
     parser.add_argument("--no-memory", action="store_true", help="메모리를 쓰지 않는다")
     parser.add_argument(
         "--llm",
         nargs="?",
         const=DEFAULT_MODEL,
         metavar="모델",
-        help=f"애매한 요청을 로컬 LLM(Ollama)으로 판단하고, 사전이 놓친 의도를 보충한다. 기본 모델: {DEFAULT_MODEL}",
+        help=f"애매한 작업 유형과 글 종류를 로컬 LLM(Ollama)으로 판단하고, 사전이 놓친 의도를 보충한다. 기본 모델: {DEFAULT_MODEL}",
     )
     args = parser.parse_args()
     for stream in (sys.stdin, sys.stdout):
@@ -59,13 +50,12 @@ def main() -> None:
     document = args.document.read_text(encoding="utf-8").strip() if args.document else None
     pipeline = PromptPipeline(
         InMemoryStore(),
-        judge=OllamaIntentJudge(args.llm) if args.llm else None,
         refiner=OllamaRefiner(args.llm) if args.llm else None,
         classifier=OllamaClassifier(args.llm) if args.llm else None,
         chooser=OllamaChooser(args.llm) if args.llm else None,
         templates=InMemoryTemplates(),
     )
-    what = "지시문을 쓰고" if args.mode in (PromptMode.GENERATE, PromptMode.IMAGE) else "원본 문서와 지시문을 함께 붙여넣고"
+    what = "지시문을 쓰고" if document else "원본 문서와 지시문을 함께 붙여넣고"
     print(f"{what}, 다음 줄에 {END}을 입력하세요.")
     print(f"바로 {END}을 입력하면 종료합니다. (정한 내용은 종료할 때까지 기억합니다)")
     try:
@@ -77,7 +67,6 @@ def main() -> None:
                     instruction=instruction,
                     document=document or None,
                     target_model=args.target,
-                    mode=args.mode,
                     use_memory=not args.no_memory,
                 )
             )

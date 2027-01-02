@@ -19,7 +19,6 @@ from .memory.in_memory import InMemoryStore, InMemoryTemplates
 from .pipeline.answer_check import check_answer, closest
 from .pipeline.classify import OllamaClassifier
 from .pipeline.intent.choice import OllamaChooser
-from .pipeline.intent.llm import OllamaIntentJudge
 from .pipeline.judge import JudgeUnavailable, OllamaJudge
 from .pipeline.ollama import time_limit
 from .pipeline.refine import DEFAULT_MODEL, OllamaRefiner, RefineInput, RefinerUnavailable
@@ -84,7 +83,6 @@ class PromptServer(ThreadingHTTPServer):
         self.judge = OllamaJudge(model, timeout=LLM_TIMEOUT)
         self._with_llm = PromptPipeline(
             memory,
-            judge=OllamaIntentJudge(model, timeout=LLM_TIMEOUT),
             refiner=self.refiner,
             classifier=OllamaClassifier(model, timeout=LLM_TIMEOUT),
             chooser=OllamaChooser(model, timeout=LLM_TIMEOUT),

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from promptfit.contracts.pipeline import Answer, NeedsTemplate, PromptMode, PromptRequest
+from promptfit.contracts.pipeline import Answer, NeedsTemplate, PromptRequest
 from promptfit.memory.in_memory import InMemoryStore, InMemoryTemplates
 from promptfit.pipeline import catalog, ollama
 from promptfit.pipeline.intent.choice import OllamaChooser
@@ -39,7 +39,7 @@ class FakeRefiner:
 
 
 def ask(instruction, **fields):
-    request = {"user_id": "u", "document": DOCUMENT, "target_model": "gpt", "mode": PromptMode.REVISE}
+    request = {"user_id": "u", "document": DOCUMENT, "target_model": "gpt"}
     return PromptRequest(instruction=instruction, **(request | fields))
 
 
@@ -65,13 +65,6 @@ def test_unsure_task_is_chosen_and_its_conditions_are_used():
 def test_clear_or_clueless_requests_do_not_call_the_model(instruction):
     chooser = FakeChooser()
     run(chooser, instruction)
-    assert chooser.calls == []
-
-
-@pytest.mark.parametrize("mode", [PromptMode.GENERATE, PromptMode.IMAGE])
-def test_new_text_and_images_do_not_call_the_model(mode):
-    chooser = FakeChooser()
-    run(chooser, "동아리 홍보용으로 멋진 거 하나 부탁해", mode=mode, document=None)
     assert chooser.calls == []
 
 

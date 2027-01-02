@@ -85,8 +85,6 @@ def test_sentence_endings(condition, answer, wrong):
 def test_only_changed_sentences_go_to_the_judge():
     answer = "## 결과\n\n할인을 아는 학생은 27%뿐이다. 학생들은 모두 만족했습니다."
     assert check(answer).sentences == ("학생들은 모두 만족했습니다.",)
-    # 새 글을 쓸 때는 원본에 없는 내용이 들어가는 것이 당연하다.
-    assert check(answer, task_type="작성").sentences == ()
 
 
 def test_long_document_is_cut_to_the_related_part():

@@ -43,7 +43,6 @@ def test_split(text, document, instruction):
         FIX,
         "내일까지 내야 합니다. 이 보고서 다듬어 주세요",
         "보고서 써줘\n주제: 기후 변화\n분량: A4 2장",
-        "기후 변화 보고서야. 교수님께 낼 거야.\n깔끔하게 써줘",
         MAIL,
         DOC,
     ],

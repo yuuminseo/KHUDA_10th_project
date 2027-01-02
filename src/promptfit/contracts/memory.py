@@ -87,7 +87,7 @@ class TemplateDraft(Contract):
     instruction: NonEmptyStr
     document: NonEmptyStr | None = None
     conditions: dict[NonEmptyStr, NonEmptyStr] = Field(
-        description="다시 쓸 조건. 날짜나 주제처럼 그 글에만 맞는 내용은 넣지 않는다."
+        description="다시 쓸 조건. 핵심 내용이나 기한처럼 그 글에만 맞는 내용은 넣지 않는다."
     )
     prompt: NonEmptyStr = Field(description="그때 만든 최적화 프롬프트")
     answer: NonEmptyStr | None = Field(

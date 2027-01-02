@@ -14,7 +14,7 @@ CHECK = "다 쓴 뒤 이 기준에 걸리는 문장이 있는지 한 문장씩 �
 
 
 def style_guide(
-    task_type: str, document_type: str | None, decisions: Iterable[SlotDecision], instruction: str
+    document_type: str | None, decisions: Iterable[SlotDecision], instruction: str
 ) -> str:
     """템플릿에 넣을 문체 기준. 맞춤법만 고치는 작업이면 빈 문자열."""
     style = catalog.style()
@@ -22,7 +22,6 @@ def style_guide(
     if style.unless.search(wanted):
         return ""
     kind = document_type or "*"
-    feature = "글 생성" if task_type == catalog.WRITING else "원문 수정"
 
     def allowed(unless: re.Pattern[str] | None) -> bool:
         return unless is None or not unless.search(wanted)
@@ -32,7 +31,6 @@ def style_guide(
         for rule in style.rules
         if (not rule.only or kind in rule.only)
         and kind not in rule.excluded
-        and rule.feature in (None, feature)
         and allowed(rule.unless)
     ]
     sample = next((s for s in style.samples if kind in s.kinds and allowed(s.unless)), None)

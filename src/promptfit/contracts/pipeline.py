@@ -24,14 +24,8 @@ class TargetModel(StrEnum):
     GEMINI = "gemini"
 
 
-class PromptMode(StrEnum):
-    GENERATE = "generate"  # 지시문만으로 새 글을 쓴다. 원본 글은 자료로만 쓴다.
-    REVISE = "revise"  # 원본 글을 고친다.
-    IMAGE = "image"  # 이미지를 새로 만들거나 고친다.
-
-
 class PromptRequest(Contract):
-    """파이프라인 입력."""
+    """파이프라인 입력. 원본 글을 고치는 프롬프트를 만든다."""
 
     user_id: NonEmptyStr
     instruction: NonEmptyStr = Field(
@@ -39,10 +33,7 @@ class PromptRequest(Contract):
         " 지시문을 나누고, 결과의 request에는 나눈 값을 담는다."
     )
     target_model: TargetModel
-    document: NonEmptyStr | None = Field(default=None, description="고치거나 참고할 원본 글")
-    mode: PromptMode | None = Field(
-        default=None, description="사용자가 고른 기능. None이면 지시문을 보고 정한다."
-    )
+    document: NonEmptyStr | None = Field(default=None, description="고칠 원본 글")
     task_type: NonEmptyStr | None = Field(
         default=None, description="사용자가 확인 화면에서 고른 작업 유형(교정, 요약, 어조 변환)"
     )
@@ -57,8 +48,7 @@ class PromptRequest(Contract):
 
 class IntentInput(Contract):
     instruction: NonEmptyStr
-    has_document: bool = Field(default=False, description="고치거나 참고할 원본 글이 있는지")
-    mode: PromptMode | None = Field(default=None, description="사용자가 고른 기능")
+    has_document: bool = Field(default=False, description="고칠 원본 글이 있는지")
     task_type: NonEmptyStr | None = Field(
         default=None, description="먼저 정한 작업 유형. None이면 판단기가 정한다."
     )
@@ -73,7 +63,7 @@ class IntentInput(Contract):
     )
     relevant_memory: tuple[RetrievedMemory, ...] = ()
     askable: tuple[NonEmptyStr, ...] = Field(
-        default=(), description="글 종류와 상황에 맞아 이번에 물을 수 있는 조건"
+        default=(), description="원본 글과 지시를 보고 이번에 물을 수 있는 조건"
     )
     template: SavedTemplate | None = Field(
         default=None, description="사용자가 고른 템플릿. 요청에 적은 조건 다음으로 우선한다."
@@ -84,7 +74,6 @@ class EvidenceSource(StrEnum):
     REQUEST = "request"  # 현재 지시
     DOCUMENT = "document"  # 원본 글
     MEMORY = "memory"  # 사용자 메모리나 사용자가 고른 템플릿
-    LLM = "llm"  # 지시문을 읽은 LLM의 짐작
     DEFAULT = "default"  # 안전한 기본값
     USER_ANSWER = "user_answer"  # 확인 질문에 대한 답변
 
@@ -121,7 +110,7 @@ class IntentPrediction(Contract):
 
 class Action(StrEnum):
     CONFIRM = "confirm"  # 요청, 원본 글, 사용자 답변에서 확인된 값
-    INFER = "infer"  # 메모리, 기본값, LLM 등으로 추론한 값
+    INFER = "infer"  # 메모리, 템플릿, 기본값 등으로 추론한 값
     ASK = "ask"  # 사용자에게 질문할 조건
 
 
@@ -157,7 +146,7 @@ class Question(Contract):
     slot: NonEmptyStr
     text: NonEmptyStr
     options: tuple[NonEmptyStr, ...] = Field(
-        default=(), description="비어 있으면 주제처럼 직접 입력받는 질문"
+        default=(), description="비어 있으면 직접 입력받는 질문"
     )
     example: NonEmptyStr | None = Field(default=None, description="입력칸에 보여줄 답변 예시")
     multiline: bool = Field(default=False, description="여러 줄로 적는 질문인지")
@@ -188,7 +177,7 @@ class _ResultBase(Contract):
     task_type: NonEmptyStr
     task_confidence: Score = Field(description="낮으면 확인 화면에서 유형을 고르게 한다.")
     document_type: NonEmptyStr | None = Field(
-        default=None, description="글이나 이미지의 종류. 예: 보고서. 이어서 처리할 때 다시 분류하지 않는다."
+        default=None, description="글의 종류. 예: 보고서. 이어서 처리할 때 다시 분류하지 않는다."
     )
     decisions: tuple[SlotDecision, ...]
     unresolved_slots: tuple[NonEmptyStr, ...] = Field(

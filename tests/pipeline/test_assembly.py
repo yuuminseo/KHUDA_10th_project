@@ -80,5 +80,5 @@ def test_fixed_values_are_written_as_full_sentences():
             if spec.name in ("수정 범위", "말투", "원문 유지 정도", "요약 범위", "출력 형식"):
                 assert {*spec.options, *spec.defaults.values()} <= set(sentences[spec.name])
     for rule in catalog.condition_rules():
-        if rule.value and rule.slot != "목적" and rule.tasks != (catalog.IMAGE,):
+        if rule.value and rule.slot != "목적":
             assert rule.value in sentences[rule.slot]

@@ -14,7 +14,8 @@ from promptfit.contracts.pipeline import (
 from promptfit.memory.in_memory import InMemoryStore
 from promptfit.pipeline.runner import PromptPipeline
 
-FULL = "교수님께 제출할 기후 변화에 대한 보고서를 A4 2장으로 써줘"
+DOCUMENT = "기후 변화의 영향\n\n기온이 오르고 있다. 농업 생산량이 줄어든 것으로 나타났다."
+FULL = "교수님께 A4 2장으로 제출할 보고서야. 문장 표현까지 고쳐줘"
 
 
 @pytest.fixture
@@ -43,18 +44,18 @@ def answer(pipeline, pending, value):
 
 
 def test_complete_instruction_needs_no_question(pipeline):
-    result = pipeline.run(request(FULL))
+    result = pipeline.run(request(FULL, document=DOCUMENT))
     assert result.status == "completed"
     assert result.issues == ()
     decisions = by_slot(result)
-    assert (decisions["주제"].action, decisions["주제"].value) == (Action.CONFIRM, "기후 변화")
-    assert decisions["말투"].evidence[0].source is EvidenceSource.DEFAULT
+    assert (decisions["수정 범위"].action, decisions["수정 범위"].value) == (Action.CONFIRM, "문장 표현까지")
+    assert decisions["출력 형식"].evidence[0].source is EvidenceSource.DEFAULT
     assert "- 분량을 다음에 맞춥니다: A4 2장" in result.prompt
     assert result.unresolved_slots == ()
 
 
 def test_use_case_1_asks_meaning_once_then_remembers(pipeline):
-    pending = pipeline.run(request("목차 깔끔하게 작성"))
+    pending = pipeline.run(request("목차 깔끔하게 고쳐줘", document=DOCUMENT))
     assert isinstance(pending, NeedsAnswer)
     question = next(q for q in pending.questions if q.expression)
     assert question.expression == "깔끔하게"
@@ -62,26 +63,17 @@ def test_use_case_1_asks_meaning_once_then_remembers(pipeline):
 
     done = pipeline.resume(pending, Answer(slot=question.slot, value="군더더기 없이"))
     assert "- 중복되는 말과 불필요한 수식어를 덜어 냅니다." in done.prompt
-    assert done.revised_instruction == "목차 군더더기 없이 작성"
-    assert done.request.instruction == "목차 깔끔하게 작성"
+    assert done.revised_instruction == "목차 군더더기 없이 고쳐줘"
+    assert done.request.instruction == "목차 깔끔하게 고쳐줘"
 
     # 같은 대화에서는 다시 묻지 않는다.
-    later = pipeline.run(request(FULL + ". 깔끔한 글로"))
+    later = pipeline.run(request(FULL + ". 깔끔한 글로", document=DOCUMENT))
     assert later.status == "completed"
     meaning = by_slot(later)["표현:깔끔하게"]
     assert (meaning.action, meaning.value) == (Action.INFER, "군더더기 없이")
     # 저장하겠다고 하지 않았으므로 다른 대화에서는 다시 묻는다.
-    other = pipeline.run(request(FULL + ". 깔끔한 글로", conversation_id="c2"))
+    other = pipeline.run(request(FULL + ". 깔끔한 글로", document=DOCUMENT, conversation_id="c2"))
     assert "표현:깔끔하게" in [q.slot for q in other.questions]
-
-
-def test_every_vague_word_is_asked_once_when_writing(pipeline):
-    pending = pipeline.run(request("깔끔하고 깔끔하게, 자세히 보고서 써줘"))
-    slots = [q.slot for q in pending.questions]
-    assert slots == ["주제", "타겟", "핵심 내용", "표현:깔끔하게", "표현:자세하게", "분량"]
-    done = pipeline.resume(pending, Answer(slot="표현:깔끔하게", value="문장을 짧게"))
-    assert done.status == "completed"
-    assert "표현:자세하게" in done.unresolved_slots
 
 
 def test_scope_then_vague_words_when_revising(pipeline):
@@ -90,63 +82,20 @@ def test_scope_then_vague_words_when_revising(pipeline):
     assert slots == ["수정 범위", "표현:깔끔하게", "표현:자세하게"]
 
 
-def test_missing_topic_is_open_question(pipeline):
-    pending = pipeline.run(request("이번 과제 보고서 써줘"))
-    assert (pending.question.slot, pending.question.options) == ("주제", ())
-
-
-def test_topic_before_document_name_is_inferred_not_confirmed(pipeline):
-    pending = pipeline.run(request("기후 변화 보고서 써줘"))
-    topic = by_slot(pending)["주제"]
-    assert (topic.action, topic.value) == (Action.INFER, "기후 변화")
-    assert pending.question.slot == "타겟"
-
-
-@pytest.mark.parametrize(
-    ("instruction", "topic"),
-    [
-        ("삼성전자 지원할 때 쓸 자기소개서 써줘", None),
-        ("팀장님께 보낼 이메일 써줘", None),
-        ("회의 내용을 바탕으로 주간 보고서 써줘", None),
-        ("내가 쓴 글을 참고해서 비슷한 말투로 에세이 써줘", None),
-        ("좋은 글 써줘", None),
-        ("신입생 대상 동아리 홍보 글 써줘", "동아리 홍보"),
-        ("블로그에 올릴 제주도 여행 후기 써줘", "제주도 여행"),
-        ("환경 보호를 위한 실천 방안 보고서 써줘", "환경 보호를 위한 실천 방안"),
-        ("청소년의 역할 변화 보고서 써줘", "청소년의 역할 변화"),
-        ("제주도 여행을 블로그 글로 써줘", "제주도 여행"),
-        ("기후 변화를 보고서로 써줘", "기후 변화"),
-        ("우리 마을 블로그 글 써줘", "우리 마을"),
-        ("할머니와 보낸 여름 이야기를 에세이로 써줘", "할머니와 보낸 여름 이야기"),
-        ("도서관 자리를 못 잡은 날 이야기를 에세이로 써줘", "도서관 자리를 못 잡은 날 이야기"),
-        ("재미있는 이야기를 블로그 글로 써줘", None),
-    ],
-)
-def test_guessed_topic(pipeline, instruction, topic):
-    decision = by_slot(pipeline.run(request(instruction))).get("주제")
-    assert (decision.value if decision else None) == topic
-
-
-def test_guessed_topic_is_remembered_in_conversation(pipeline):
-    pipeline.run(request("교수님께 제출할 기후 변화 보고서 A4 2장으로 써줘"))
-    followup = pipeline.run(request("결론만 다시 써줘"))
-    assert followup.status == "completed"
-    assert by_slot(followup)["주제"].value == "기후 변화"
-
-
 def test_short_followup_reuses_conditions_of_same_conversation_only(pipeline):
-    pipeline.run(request(FULL))
-    followup = pipeline.run(request("결론 다시 써줘"))
+    pipeline.run(request(FULL, document=DOCUMENT))
+    followup = pipeline.run(request("결론만 다시 고쳐줘", document=DOCUMENT))
     assert followup.status == "completed"
     assert by_slot(followup)["분량"].evidence[0].source is EvidenceSource.MEMORY
-    assert "- 읽는 사람은 교수님입니다." in followup.prompt
-    assert pipeline.run(request("결론 다시 써줘", conversation_id="c2")).status == "needs_answer"
-    assert pipeline.run(request("결론 다시 써줘", user_id="u2")).status == "needs_answer"
+    assert by_slot(followup)["수정 범위"].value == "문장 표현까지"
+    other = request("결론만 다시 고쳐줘", document=DOCUMENT, conversation_id="c2")
+    assert pipeline.run(other).status == "needs_answer"
+    assert pipeline.run(request("결론만 다시 고쳐줘", document=DOCUMENT, user_id="u2")).status == "needs_answer"
 
 
 def test_current_request_beats_memory_and_updates_it(pipeline):
-    pipeline.run(request(FULL))
-    changed = pipeline.run(request("A4 5장으로 다시 써줘"))
+    pipeline.run(request(FULL, document=DOCUMENT))
+    changed = pipeline.run(request("A4 5장으로 다시 고쳐줘", document=DOCUMENT))
     assert (by_slot(changed)["분량"].action, by_slot(changed)["분량"].value) == (
         Action.CONFIRM,
         "A4 5장",
@@ -154,11 +103,12 @@ def test_current_request_beats_memory_and_updates_it(pipeline):
 
 
 def test_use_memory_false_neither_reads_nor_writes(pipeline, store):
-    done = answer(pipeline, pipeline.run(request("깔끔하게 써줘", use_memory=False)), "표로 정리")
+    text = f"{DOCUMENT}\n\n깔끔하게 고쳐줘"
+    done = answer(pipeline, pipeline.run(request(text, use_memory=False)), "표로 정리")
     assert done.status == "completed"
     assert store._items == {}
-    answer(pipeline, pipeline.run(request("깔끔하게 써줘")), "표로 정리")
-    assert pipeline.run(request("깔끔하게 써줘", use_memory=False)).status == "needs_answer"
+    answer(pipeline, pipeline.run(request(text)), "표로 정리")
+    assert pipeline.run(request(text, use_memory=False)).status == "needs_answer"
 
 
 def test_unconfirmed_memory_is_only_a_candidate(pipeline, store):
@@ -166,15 +116,16 @@ def test_unconfirmed_memory_is_only_a_candidate(pipeline, store):
         MemoryDraft(
             user_id="u1",
             kind=MemoryKind.HABIT,
-            slot="타겟",
-            value="고등학생",
-            source_text="고등학생이 읽을 거야",
+            slot="표현:깔끔하게",
+            value="문장을 짧게",
+            source_text="문장을 짧게 해 줘",
+            expression="깔끔하게",
             user_confirmed=False,
         )
     )
-    pending = pipeline.run(request("기후 변화에 대한 보고서 써줘"))
-    assert pending.question.slot == "타겟"
-    assert pending.question.options[0] == "고등학생"
+    pending = pipeline.run(request("깔끔하게 고쳐줘", document=DOCUMENT))
+    question = next(q for q in pending.questions if q.expression)
+    assert question.options[0] == "문장을 짧게"
 
 
 def test_document_is_included_and_its_tone_inferred(pipeline):
@@ -185,22 +136,14 @@ def test_document_is_included_and_its_tone_inferred(pipeline):
     assert result.issues == ()
 
 
-@pytest.mark.parametrize("target", TargetModel)
-def test_every_template_has_all_conditions_and_no_empty_document(pipeline, target):
-    result = pipeline.run(request(FULL, target_model=target))
-    assert result.issues == ()
-    assert "# 원본 문서" not in result.prompt and "<document>" not in result.prompt
-    assert "$" not in result.prompt
-
-
 def test_other_kinds_of_task_are_flagged(pipeline):
-    result = answer(pipeline, pipeline.run(request("이거 번역")), "영어 기사")
+    result = answer(pipeline, pipeline.run(request("이거 번역", document=DOCUMENT)), "맞춤법만")
     assert result.task_confidence < 1
     assert any("작업 유형" in issue.message for issue in result.issues)
 
 
 def test_answer_must_match_question(pipeline):
-    pending = pipeline.run(request("보고서 써줘"))
+    pending = pipeline.run(request("이 보고서 고쳐줘", document=DOCUMENT))
     with pytest.raises(ValueError):
         pipeline.resume(pending, Answer(slot="장소", value="학생회관"))
 
@@ -213,8 +156,6 @@ def test_faster_than_one_second(pipeline):
 
 
 # --- 원본 문서와 지시문이 함께 들어오는 기본 형태 ---
-
-DOCUMENT = "기후 변화의 영향\n\n기온이 오르고 있다. 농업 생산량이 줄어든 것으로 나타났다."
 
 
 def test_document_and_instruction_in_one_prompt(pipeline):
@@ -290,11 +231,6 @@ def test_expression_outside_dictionary_is_asked_openly_and_remembered(pipeline):
 def test_missing_document_is_reported(pipeline):
     result = answer(pipeline, pipeline.run(request("이 글 다듬어줘")), "맞춤법만")
     assert any("원본 문서" in issue.message for issue in result.issues)
-
-
-def test_document_as_source_for_new_text(pipeline):
-    result = pipeline.run(request(f"{DOCUMENT}\n\n이 자료를 바탕으로 보고서 써줘"))
-    assert (result.task_type, result.request.document) == ("작성", DOCUMENT)
 
 
 def test_long_text_without_instruction_or_punctuation_is_fast(pipeline):

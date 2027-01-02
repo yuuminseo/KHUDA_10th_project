@@ -5,15 +5,14 @@
 
 import re
 
-from ..contracts.pipeline import PromptMode, PromptRequest
-from .analysis import is_plain_writing, mentions_task, uses_material
+from ..contracts.pipeline import PromptRequest
+from .analysis import mentions_task
 from .expressions import find_expressions
 
 _MAX_INSTRUCTION = 300
 _MAX_SHORT_INSTRUCTION = 60
 _MIN_DOCUMENT = 10
 _MIN_DOCUMENT_SAME_LINE = 30  # "내일 내야 합니다. 이 글 다듬어 주세요"의 앞 문장을 문서로 보지 않는다.
-_MIN_DOCUMENT_PLAIN_WRITING = 100  # "깔끔하게 써줘"만으로는 앞의 글이 원본인지 조건 설명인지 모른다.
 
 _DOCUMENT_LABEL = r"(?:원본\s*문서|원본\s*글|원본|원문|본문|문서)"
 _INSTRUCTION_LABEL = r"(?:지시문|지시\s*사항|지시|요청\s*사항|요청)"
@@ -36,11 +35,9 @@ _STATEMENT = re.compile(r"(?:다|요|죠|음|함|임)[.!?]+$")
 
 def split_request(request: PromptRequest) -> PromptRequest:
     """문서가 따로 들어오지 않았으면 지시에서 찾아 나눈다."""
-    if request.document is not None or request.mode is PromptMode.IMAGE:
+    if request.document is not None:
         return request
     document, instruction = split_prompt(request.instruction)
-    if request.mode is PromptMode.GENERATE and not (document and uses_material(instruction)):
-        return request  # 새 글에 넣을 내용을 길게 적은 것이지 고칠 글이 아니다.
     return request.model_copy(update={"document": document, "instruction": instruction})
 
 
@@ -99,10 +96,6 @@ def _by_request(text: str) -> tuple[str, str] | None:
             "\n" not in text[span[1] : span[1] + 1]
         )
         minimum = _MIN_DOCUMENT_SAME_LINE if same_line else _MIN_DOCUMENT
-        if is_plain_writing(instruction) and not _POINTS_TO_TEXT.search(instruction):
-            if not from_end:  # "보고서 써줘" 뒤의 글은 원본이 아니라 조건 설명일 때가 많다.
-                continue
-            minimum = _MIN_DOCUMENT_PLAIN_WRITING
         if len(document) >= minimum:
             candidates.append((_score(instruction), document, instruction))
     return max(candidates, key=lambda c: c[0])[1:] if candidates else None
@@ -113,7 +106,7 @@ def _by_last_paragraph(text: str) -> tuple[str, str] | None:
     document, _, last = text.rpartition("\n\n")
     last = _trim(last)
     short = len(last) <= _MAX_SHORT_INSTRUCTION and "\n" not in last
-    if not short or _STATEMENT.search(last) or _FORMAL_END.search(last) or is_plain_writing(last):
+    if not short or _STATEMENT.search(last) or _FORMAL_END.search(last):
         return None
     if not (_REQUEST_END.search(last) or mentions_task(last)):
         return None

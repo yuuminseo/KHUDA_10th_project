@@ -5,33 +5,31 @@ from collections.abc import Iterable
 
 from ..contracts.memory import TemplateKeyword
 from ..contracts.pipeline import SlotDecision
-from . import catalog, image
+from . import catalog
 from .assembly import expression_of
 from .decision import is_guess
 
 # 지침으로 쓰이지만 그 글에만 맞는 내용이라 다음 글에 다시 쓰면 안 되는 조건
-_CONTENT = {catalog.TOPIC, catalog.DETAILS, "기한", "참고 자료"}
+_CONTENT = {catalog.DETAILS, "기한"}
 _SIMILAR = 0.5  # 두 글자씩 잘라 비교했을 때 이만큼 겹치면 비슷한 요청으로 본다.
 _ROUTINE = re.compile(
-    r"(?:요약|정리|다듬|고쳐|고치|바꿔|바꾸|교정|수정|작성|써|만들|그려|부탁|해\s?줘|해\s?주)\S*"
+    r"(?:요약|정리|다듬|고쳐|고치|바꿔|바꾸|교정|수정|작성|써|만들|부탁|해\s?줘|해\s?주)\S*"
     r"|(?:^|\s)(?:이|그|저|좀|이번|위)(?=\s)"
 )
 
 
-def conditions(task_type: str, decisions: Iterable[SlotDecision]) -> dict[str, str]:
+def conditions(decisions: Iterable[SlotDecision]) -> dict[str, str]:
     """다시 쓸 조건. 기본값과 원본 글로 추정한 값은 다음 글에서 새로 정하므로 뺀다."""
     return {
         d.slot: d.value
         for d in decisions
-        if d.value and not is_guess(d) and _reusable(task_type, d.slot)
+        if d.value and not is_guess(d) and _reusable(d.slot)
     }
 
 
-def _reusable(task_type: str, slot: str) -> bool:
+def _reusable(slot: str) -> bool:
     if expression_of(slot):
         return True
-    if task_type == catalog.IMAGE:
-        return slot in image.LOOK
     return slot in catalog.directives() and slot not in _CONTENT
 
 

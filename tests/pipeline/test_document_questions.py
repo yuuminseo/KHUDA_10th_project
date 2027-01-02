@@ -27,7 +27,6 @@ def run(instruction=ASK, document=DRAFT, pipeline=None):
             instruction=instruction,
             document=document,
             target_model="claude",
-            mode="revise",
         )
     )
 

@@ -100,7 +100,7 @@ class PromptPipeline:
             document_type=completed.document_type,
             instruction=request.instruction,
             document=request.document,
-            conditions=reuse.conditions(completed.task_type, completed.decisions),
+            conditions=reuse.conditions(completed.decisions),
             prompt=completed.prompt,
             answer=answer,
         )
@@ -115,7 +115,7 @@ class PromptPipeline:
             if request.task_type not in catalog.EDITING:
                 raise ValueError(f"고를 수 없는 작업 유형입니다: {request.task_type}")
             return request.task_type, 1.0
-        task = find_task(request.instruction, request.document is not None, request.mode)
+        task = find_task(request.instruction)
         if self._chooser is None:
             return task
         try:
@@ -129,7 +129,7 @@ class PromptPipeline:
         if self._templates is None or not request.use_memory:
             return None
         if FOLLOWUP.search(request.instruction):
-            return None  # "다시 써 줘"는 같은 대화에서 정한 조건을 이어 쓴다.
+            return None  # "다시 고쳐 줘"는 같은 대화에서 정한 조건을 이어 쓴다.
         keywords = self._templates.keywords(request.user_id, analysis.task_type)
         if not keywords:
             return None
@@ -158,8 +158,7 @@ class PromptPipeline:
 
     def _classify(self, request: PromptRequest, analysis: Analysis) -> Analysis:
         """사전에서 글 종류를 찾지 못했으면 LLM에 묻는다."""
-        known = analysis.document_type is not None or analysis.task_type == catalog.IMAGE
-        if known or self._classifier is None:
+        if analysis.document_type is not None or self._classifier is None:
             return analysis
         try:
             found = self._classifier.document_type(request.instruction, request.document)
@@ -259,7 +258,7 @@ class PromptPipeline:
         unresolved_slots: tuple[str, ...],
         template: SavedTemplate | None = None,
     ) -> Completed:
-        revised = revised_instruction(request.instruction, decisions, task_type)
+        revised = revised_instruction(request.instruction, decisions)
         decisions = drop_conflicts(decisions, task_type, revised)
         llm_directives, llm_issues = self._refine(
             request.instruction, task_type, decisions, unresolved_slots
@@ -286,7 +285,7 @@ class PromptPipeline:
             issues=validate(prompt, request, task_type, decisions, analysis) + llm_issues,
             template=template,
             template_changed=template is not None
-            and reuse.conditions(task_type, decisions) != template.conditions,
+            and reuse.conditions(decisions) != template.conditions,
         )
         if request.use_memory:
             self._remember(completed)
@@ -299,8 +298,8 @@ class PromptPipeline:
         decisions: tuple[SlotDecision, ...],
         unresolved_slots: tuple[str, ...],
     ) -> tuple[tuple[str, ...], tuple[ValidationIssue, ...]]:
-        if self._refiner is None or task_type not in catalog.EDITING:
-            return (), ()  # 새로 만들 때 남은 말은 놓친 의도가 아니라 재료이므로 요청 그대로 전달한다.
+        if self._refiner is None:
+            return (), ()
         final = {s.name: s.final_options for s in catalog.tasks()[task_type].slots}
         if any(d.value in final.get(d.slot, ()) for d in decisions):
             return (), ()  # "맞춤법만"이면 다른 지침을 더하지 않는다.
@@ -345,10 +344,7 @@ class PromptPipeline:
                 "conversation_id": request.conversation_id,
             }
             if expression := expression_of(decision.slot):
-                scope = catalog.IMAGE if completed.task_type == catalog.IMAGE else None
-                draft = MemoryDraft(
-                    kind=MemoryKind.HABIT, expression=expression, task_type=scope, **common
-                )
+                draft = MemoryDraft(kind=MemoryKind.HABIT, expression=expression, **common)
             else:
                 draft = MemoryDraft(
                     kind=MemoryKind.CONFIRMED_VALUE,
@@ -363,4 +359,4 @@ def _analyze(
     request: PromptRequest, task: tuple[str, float], document_type: str | None = None
 ) -> Analysis:
     """처음에 정한 작업 유형으로 분석한다. 멈췄다가 이어 갈 때 다시 고르지 않는다."""
-    return analyze(request.instruction, request.document, request.mode, document_type, task)
+    return analyze(request.instruction, request.document, document_type, task)

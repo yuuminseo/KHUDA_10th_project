@@ -61,15 +61,17 @@ def test_split_fills_the_two_boxes(server):
 
 
 def test_several_answers_at_once(server):
-    body = run_body("동아리 회의 일정 잡는 메일 써줘")
-    body["request"]["mode"] = "generate"
-    pending = call(server, "/run", body)[1]
-    asked = [pending["question"], *pending["more_questions"]]
-    assert [q["slot"] for q in asked][:3] == ["날짜", "시간", "장소"]
-    answers = [{"slot": "날짜", "value": "1월 15일"}, {"slot": "장소", "value": "온라인"}]
-    status, done = call(server, "/resume", {"pending": pending, "answers": answers})
+    draft = (
+        "도서관 자리 조사\n\n솔직히 나도 자리가 없어서 그냥 나온 적 있음. 자리는 다 합쳐서 420석이다.\n\n"
+        "짐만 있는 자리가 97석, 앉은 사람은 281명, 돌아간 적 있다는 사람은 68%였다."
+    )
+    pending = call(server, "/run", run_body(f"{draft}\n\n교수님께 제출할 보고서인데 문단 구성까지 고쳐줘"))[1]
+    asked = [q["slot"] for q in [pending["question"], *pending["more_questions"]]]
+    assert {"제출 조건", "개인 경험"} <= set(asked)
+    answers = [{"slot": "제출 조건", "value": "700자 이내"}, {"slot": "개인 경험", "value": "빼기"}]
+    status, done = call(server, "/resume", {"pending": pending, "answers": answers, "use_llm": False})
     assert (status, done["status"]) == (200, "completed")
-    assert "- 날짜: 1월 15일" in done["prompt"] and "[시간]" in done["prompt"]
+    assert "700자 이내" in done["prompt"] and "개인 경험과 감상은 뺍니다" in done["prompt"]
 
 
 def test_only_the_extension_can_post(server):

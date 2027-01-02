@@ -54,10 +54,7 @@ def check_answer(request: AnswerCheckRequest) -> AnswerCheck:
     ]
     return AnswerCheck(
         findings=tuple(findings),
-        # 새로 쓰는 글에는 원본에 없는 내용이 들어가는 것이 당연하다.
-        sentences=()
-        if request.task_type == catalog.WRITING
-        else tuple(dict.fromkeys(_changed_sentences(document, answer))),
+        sentences=tuple(dict.fromkeys(_changed_sentences(document, answer))),
     )
 
 
@@ -147,8 +144,8 @@ def _numbers(document: str, answer: str, task_type: str | None) -> list[AnswerFi
                 ),
             )
         )
-    # 요약이나 새 글에서는 숫자를 빼는 것이 자연스럽다.
-    if task_type not in (catalog.SUMMARY, catalog.WRITING):
+    # 요약에서는 숫자를 빼는 것이 자연스럽다.
+    if task_type != catalog.SUMMARY:
         missing = [n for n in before if n not in after and not _written_in_words(n, answer)]
         if missing:
             shown = ", ".join(before[n] for n in missing)

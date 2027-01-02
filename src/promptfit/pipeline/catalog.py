@@ -4,11 +4,11 @@ import re
 from enum import StrEnum
 from functools import cache
 from importlib.resources import files
-from typing import Any, Literal, Self
+from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
-from ..contracts.pipeline import PromptMode, TargetModel
+from ..contracts.pipeline import TargetModel
 
 
 class Impact(StrEnum):
@@ -20,21 +20,15 @@ class _Resource(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
-class QuestionSpec(_Resource):
-    """새 글을 쓰기 전에 물을 질문 하나."""
+class DocumentQuestion(_Resource):
+    """원본 글이나 지시에 이런 말이 있을 때만 묻는 질문. 예: 개인 경험이 섞인 보고서."""
 
     text: str = Field(alias="질문")
     options: tuple[str, ...] = Field(alias="선택지", default=())
     example: str | None = Field(alias="예시", default=None)
     multiline: bool = Field(alias="길게", default=False)
-    required: bool = Field(alias="필수", default=True)
-    already: re.Pattern[str] | None = Field(alias="이미_적음", default=None)
-
-
-class DocumentQuestion(QuestionSpec):
-    """원본 글이나 지시에 이런 말이 있을 때만 묻는 질문. 예: 개인 경험이 섞인 보고서."""
-
     required: bool = Field(alias="필수", default=False)
+    already: re.Pattern[str] | None = Field(alias="이미_적음", default=None)
     document_pattern: re.Pattern[str] | None = Field(alias="원문_패턴", default=None)
     minimum: int = Field(alias="최소_횟수", default=1)
     instruction_pattern: re.Pattern[str] | None = Field(alias="지시_패턴", default=None)
@@ -83,48 +77,6 @@ class Example(_Resource):
     result: str = Field(alias="결과")
 
 
-class KindSpec(_Resource):
-    """글 종류나 상황에 따라 물을 것과 항상 넣을 지침."""
-
-    asks: tuple[str, ...] = Field(alias="묻기")
-    changes: dict[str, dict[str, Any]] = Field(alias="바꿔_묻기", default_factory=dict)
-    directives: tuple[str, ...] = Field(alias="지침", default=())
-
-
-class SituationSpec(KindSpec):
-    pattern: re.Pattern[str] = Field(alias="패턴")
-
-
-class Interview(_Resource):
-    questions: dict[str, QuestionSpec] = Field(alias="질문")
-    kinds: dict[str, KindSpec] = Field(alias="글_종류")
-    situations: dict[str, SituationSpec] = Field(alias="상황")
-    no_situation: tuple[str, ...] = Field(alias="상황을_보지_않는_글")
-
-    @model_validator(mode="after")
-    def _questions_exist(self) -> Self:
-        for name, spec in {**self.kinds, **self.situations}.items():
-            if missing := ({*spec.asks, *spec.changes} - self.questions.keys()):
-                raise ValueError(f"{name}: 질문 목록에 없는 조건입니다: {missing}")
-            for slot in spec.changes:
-                self.question(slot, spec)
-        return self
-
-    def kind(self, document_type: str | None) -> KindSpec:
-        return self.kinds[document_type or "*"]
-
-    def situation(self, instruction: str, document_type: str | None) -> SituationSpec | None:
-        """지시가 어떤 상황의 글인지. 여러 개면 앞의 것을 고른다. 예: "회의 일정 안내 메일" -> 일정."""
-        if document_type in self.no_situation:
-            return None
-        return next((s for s in self.situations.values() if s.pattern.search(instruction)), None)
-
-    def question(self, slot: str, kind: KindSpec) -> QuestionSpec:
-        base = self.questions[slot]
-        changes = {**base.model_dump(by_alias=True), **kind.changes.get(slot, {})}
-        return QuestionSpec.model_validate(changes)
-
-
 class TaskSpec(_Resource):
     task_type: str = Field(alias="작업_유형")
     pattern: re.Pattern[str] = Field(alias="구분_패턴")
@@ -145,7 +97,6 @@ class StyleRule(_Resource):
     only: tuple[str, ...] = Field(alias="넣는_글", default=())
     excluded: tuple[str, ...] = Field(alias="빼는_글", default=())
     unless: re.Pattern[str] | None = Field(alias="빼는_때", default=None)
-    feature: Literal["글 생성", "원문 수정"] | None = Field(alias="기능", default=None)
 
 
 class StyleSample(_Resource):
@@ -178,22 +129,17 @@ def _read(path: str) -> str:
     return (files("promptfit") / "resources" / path).read_text(encoding="utf-8")
 
 
-WRITING = "작성"
-SUMMARY = "요약"
-TOPIC = "주제"
-DETAILS = "핵심 내용"
-MOOD = "분위기"
-LENGTH = "분량"
 PROOFREADING = "교정"
+SUMMARY = "요약"
 TONE = "어조 변환"
-IMAGE = "이미지"
-EDITING = (PROOFREADING, SUMMARY, TONE)  # 원본 글을 고치는 작업
+DETAILS = "핵심 내용"
+EDITING = (PROOFREADING, SUMMARY, TONE)  # 작업 유형 전체. 모두 원본 글을 고친다.
 
 
 @cache
 def tasks() -> dict[str, TaskSpec]:
     """작업 유형 목록. 한 지시가 여러 유형에 맞으면 앞의 것을 고른다."""
-    names = ("writing", "summary", "tone", "proofreading", "image")
+    names = ("summary", "tone", "proofreading")
     specs = [TaskSpec.model_validate_json(_read(f"slots/{name}.json")) for name in names]
     return {spec.task_type: spec for spec in specs}
 
@@ -204,21 +150,6 @@ def style() -> Style:
 
 
 @cache
-def interview() -> Interview:
-    return Interview.model_validate_json(_read("interview.json"))
-
-
-@cache
-def image_interview() -> Interview:
-    return Interview.model_validate_json(_read("image.json"))
-
-
-@cache
-def image_types() -> dict[str, tuple[str, ...]]:
-    return TypeAdapter(dict[str, tuple[str, ...]]).validate_json(_read("lexicon/image_types.json"))
-
-
-@cache
 def document_types() -> dict[str, tuple[str, ...]]:
     return TypeAdapter(dict[str, tuple[str, ...]]).validate_json(
         _read("lexicon/document_types.json")
@@ -226,10 +157,8 @@ def document_types() -> dict[str, tuple[str, ...]]:
 
 
 @cache
-def ambiguous_expressions(image: bool = False) -> dict[str, AmbiguousExpression]:
-    """같은 "깔끔하게"도 글과 이미지에서 뜻이 달라 사전을 따로 둔다."""
-    name = "ambiguous_image" if image else "ambiguous"
-    items = TypeAdapter(list[AmbiguousExpression]).validate_json(_read(f"lexicon/{name}.json"))
+def ambiguous_expressions() -> dict[str, AmbiguousExpression]:
+    items = TypeAdapter(list[AmbiguousExpression]).validate_json(_read("lexicon/ambiguous.json"))
     return {item.expression: item for item in items}
 
 
@@ -250,5 +179,5 @@ def guide(name: str) -> str:
 
 
 @cache
-def template(mode: PromptMode, model: TargetModel) -> str:
-    return _read(f"templates/{mode.value}/{model.value}.md")
+def template(model: TargetModel) -> str:
+    return _read(f"templates/{model.value}.md")

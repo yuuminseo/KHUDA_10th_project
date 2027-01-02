@@ -42,7 +42,7 @@ def pick_task(
 ) -> tuple[str, float]:
     """규칙이 짐작한 작업(guess)이 확실하지 않으면 다시 고른다. 알 수 없으면 짐작한 대로 둔다."""
     task_type, confidence = guess
-    if confidence == 1 or task_type not in catalog.EDITING or not leftover(instruction, task_type, ()):
+    if confidence == 1 or not leftover(instruction, task_type, ()):
         return guess
     picked = chooser.task(instruction)
     return (picked, PICKED) if picked else guess
