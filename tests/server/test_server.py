@@ -131,7 +131,7 @@ def test_save_then_choose_a_template(server):
     assert (offer["status"], len(offer["templates"])) == ("needs_template", 1)
     chosen = {"pending": offer, "template_id": saved["id"], "use_llm": False}
     again = call(server, "/choose", chosen)[1]
-    assert again["status"] == "completed" and "고친 글" in again["prompt"]
+    assert again["status"] == "completed" and "고친 글" not in again["prompt"]
     declined = call(server, "/choose", {**chosen, "template_id": None})[1]
     assert declined["status"] in ("needs_answer", "completed") and declined.get("template") is None
     assert call(server, "/choose", {**chosen, "template_id": "x"})[0] == 400

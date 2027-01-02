@@ -91,7 +91,7 @@ class TemplateDraft(Contract):
     )
     prompt: NonEmptyStr = Field(description="그때 만든 최적화 프롬프트")
     answer: NonEmptyStr | None = Field(
-        default=None, description="타겟 AI가 쓴 결과문. 있으면 다음 프롬프트에 예시로 넣는다."
+        default=None, description="타겟 AI가 쓴 결과문. 템플릿을 고를 때 보여 주기만 하고 다음 프롬프트에는 넣지 않는다."
     )
 
 

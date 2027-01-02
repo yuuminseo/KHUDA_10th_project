@@ -292,14 +292,14 @@ function showTemplates(pending) {
         textContent: [
           `${template.use_count}번 사용`,
           new Date(template.last_used_at).toLocaleDateString("ko-KR"),
-          template.answer ? "결과문 예시 있음" : "",
-        ].filter(Boolean).join(" · "),
+        ].join(" · "),
       }),
+      template.answer ? el("span", { className: "muted", textContent: `지난 결과: ${shorten(template.answer)}` }) : null,
     ),
   );
   show(
     el("h3", { className: "question", textContent: `"${pending.keyword}" 템플릿을 쓸까요?` }),
-    el("p", { className: "muted", textContent: "고르면 저장한 조건을 그대로 쓰고 질문하지 않습니다." }),
+    el("p", { className: "muted", textContent: "고르면 저장한 조건(분량, 구성, 말투 등)만 그대로 쓰고 질문하지 않습니다. 전에 쓴 내용은 넣지 않습니다." }),
     el("div", { className: "options" }, ...cards),
     el(
       "div",
@@ -363,7 +363,7 @@ function saveBox(result) {
   return box;
 }
 
-/** 저장한 템플릿으로 받은 답변이 마음에 들면 결과문 예시로 더한다. */
+/** 저장한 템플릿으로 받은 답변을 더해 두면 다음에 템플릿을 고를 때 지난 결과로 보여 준다. */
 function answerBox() {
   const answer = composer.readAnswer();
   const fits = saved && made?.completed === saved.completed;
@@ -371,7 +371,7 @@ function answerBox() {
   const { id, keyword, completed } = saved;
   const status = el("p", { className: "muted status", role: "status" });
   const button = el("button", {
-    textContent: "이 답변을 예시로 저장",
+    textContent: "이 답변을 템플릿에 저장",
     onclick: async () => {
       button.disabled = true;
       const reply = await send("/template", { completed, keyword, answer, template_id: id });
@@ -383,7 +383,7 @@ function answerBox() {
   return el(
     "section",
     { className: "save", ariaLabel: "답변 저장" },
-    el("p", { textContent: `방금 받은 답변이 마음에 드나요? "${keyword}" 템플릿에 예시로 넣어 두면 다음에도 비슷하게 씁니다.` }),
+    el("p", { textContent: `방금 받은 답변이 마음에 드나요? "${keyword}" 템플릿에 넣어 두면 다음에 템플릿을 고를 때 지난 결과로 보여 줍니다. 프롬프트에는 넣지 않습니다.` }),
     button,
     status,
   );

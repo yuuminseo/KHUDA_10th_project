@@ -1,6 +1,5 @@
 """5단계. 정한 조건을 구체적인 지침 문장으로 바꾸고, 타겟 모델별 템플릿에 넣어 프롬프트를 조립한다."""
 
-import re
 from collections.abc import Iterable
 from string import Template
 
@@ -10,7 +9,6 @@ from .expressions import find_expressions, revise
 from .style import style_guide
 
 _EXPRESSION = "표현"
-_REFERENCE = 2000  # 예시로 넣을 결과문의 최대 길이
 _OUTPUT = "출력 형식"  # AI마다 권장하는 위치가 달라 다른 지침과 나눠 넣는다.
 
 
@@ -21,9 +19,8 @@ def assemble(
     unresolved_slots: Iterable[str],
     document_type: str | None,
     added: Iterable[str] = (),
-    reference: str | None = None,
 ) -> str:
-    """reference는 사용자가 고른 템플릿의 결과문. 있으면 예시로 넣는다(few-shot)."""
+    """템플릿을 골랐어도 그 결과문은 넣지 않는다. 형식은 조건으로만 가져온다."""
     task = catalog.tasks()[task_type]
     decisions = tuple(decisions)
     names = {"document_type": document_type or "글"}
@@ -40,7 +37,6 @@ def assemble(
         "style": style_guide(document_type, decisions, request.instruction),
         "output": output,
         "examples": _examples(task, decisions),
-        "reference": _shorten(reference or ""),
         "definitions": _bullets(f'요청의 "{e}"는 "{m}"라는 뜻입니다.' for e, m in meanings.items() if e in asked_about),
         "instruction": revised_instruction(request.instruction, decisions),
         "document": request.document or "",
@@ -64,15 +60,6 @@ def _examples(task: catalog.TaskSpec, decisions: Iterable[SlotDecision]) -> str:
         for e in task.examples
         if (e.slot, e.value) in chosen
     )
-
-
-def _shorten(text: str) -> str:
-    """긴 결과문은 앞부분만 넣는다. 문장 중간에서 끊지 않는다."""
-    if len(text) <= _REFERENCE:
-        return text
-    head = text[:_REFERENCE]
-    ends = [m.end() for m in re.finditer(r"[.!?](?=\s)|\n", head)]
-    return f"{head[: ends[-1]].rstrip() if ends else head}\n(뒷부분 생략)"
 
 
 def revised_instruction(instruction: str, decisions: Iterable[SlotDecision]) -> str:

@@ -270,7 +270,6 @@ class PromptPipeline:
             unresolved_slots,
             analysis.document_type,
             llm_directives,
-            template.answer if template else None,
         )
         completed = Completed(
             request=request,

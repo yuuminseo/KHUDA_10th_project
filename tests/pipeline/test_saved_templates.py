@@ -83,7 +83,8 @@ def test_chosen_template_fills_conditions_without_questions(templates):
     assert "표현:깔끔하게" in values(done)
     length = next(d for d in done.decisions if d.slot == "분량")
     assert (length.action, length.evidence[0].memory_id) == (Action.INFER, saved.id)
-    assert "세포는 생물의 기본 단위다." in done.prompt and "세포막" not in done.prompt
+    # 전에 쓴 내용(원본, 결과문)은 가져오지 않는다.
+    assert "세포는 생물의 기본 단위다." not in done.prompt and "세포막" not in done.prompt
     assert '"깔끔하게"는' not in done.prompt
     assert not done.template_changed
     assert templates.search("u1", "수업 요약", "요약")[0].use_count == 1
@@ -173,17 +174,17 @@ def test_followup_keeps_using_the_chosen_template(templates):
 
 
 @pytest.mark.parametrize("target", ["claude", "gpt", "gemini"])
-def test_result_text_is_used_as_an_example(templates, target):
+def test_result_text_stays_out_of_the_prompt(templates, target):
+    """EXTRACT: 고른 내역에서 형식(조건)만 가져오고 전에 쓴 내용은 버린다."""
     pipeline = build(templates)
     instruction, fields = "강의자료 요약해줘", {"target_model": target}
-    first = finish_any(pipeline, pipeline.run(request(instruction, "old", **fields)))
-    assert "previous_result" not in first.prompt
-    long_answer = "전에 쓴 문장입니다. " * 300
-    saved = pipeline.save_template(first, "내 글", long_answer)
-    prompt = pipeline.choose(pipeline.run(request(instruction, "new", **fields)), saved.id).prompt
-    example = prompt.partition("$")[0].partition("<previous_result>")[2].partition("</previous_result>")[0]
-    assert "전에 쓴 문장입니다." in example and len(example) < 2200
-    assert example.rstrip().endswith("문장입니다.\n(뒷부분 생략)")
+    old, new = "지난주 강의는 세포를 다뤘다.", "이번 주 강의는 광합성을 다뤘다."
+    first = finish_any(pipeline, pipeline.run(request(instruction, "old", old, **fields)))
+    saved = pipeline.save_template(first, "내 글", "전에 쓴 문장입니다.")
+    done = pipeline.choose(pipeline.run(request(instruction, "new", new, **fields)), saved.id)
+    assert done.status == "completed"
+    assert "전에 쓴 문장입니다." not in done.prompt and "previous_result" not in done.prompt
+    assert old not in done.prompt and new in done.prompt
 
 
 def finish_any(pipeline, result):
