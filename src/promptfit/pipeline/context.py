@@ -1,6 +1,6 @@
-"""2단계. 요청과 검색된 메모리를 결합해 의도 판단 모델의 입력을 구성한다."""
+"""2단계. 요청과 검색된 메모리, 사용자가 고른 템플릿을 결합해 의도 판단 모델의 입력을 구성한다."""
 
-from ..contracts.memory import MemoryQuery, RetrievedMemory
+from ..contracts.memory import MemoryQuery, RetrievedMemory, SavedTemplate
 from ..contracts.pipeline import IntentInput, PromptRequest
 from .analysis import Analysis
 
@@ -18,7 +18,10 @@ def memory_query(request: PromptRequest, analysis: Analysis) -> MemoryQuery:
 
 
 def build_intent_input(
-    request: PromptRequest, analysis: Analysis, memories: list[RetrievedMemory]
+    request: PromptRequest,
+    analysis: Analysis,
+    memories: list[RetrievedMemory],
+    template: SavedTemplate | None = None,
 ) -> IntentInput:
     return IntentInput(
         instruction=request.instruction,
@@ -31,4 +34,6 @@ def build_intent_input(
         explicit_slots=analysis.explicit_slots,
         expressions=analysis.expressions,
         relevant_memory=tuple(memories),
+        askable=tuple(analysis.interview),
+        template=template,
     )

@@ -5,6 +5,11 @@
 $document
 </source_material>
 
+<previous_result>
+사용자가 전에 만족한 결과문입니다. 구성과 문체만 참고하고, 내용은 가져오지 않습니다. 지침과 다르면 지침을 따릅니다.
+$reference
+</previous_result>
+
 <user_request>
 사용자의 요청입니다. 여기 적힌 이름, 날짜, 사정 같은 사실은 글에 정확히 반영합니다.
 "$instruction"

@@ -36,13 +36,19 @@ def decide(
     interview: dict[str, QuestionSpec],
     has_document: bool,
     quotes: dict[str, str] | None = None,
+    infer_only: bool = False,
 ) -> DecisionResult:
-    """값을 쓸 조건과 물을 조건을 나눈다. 질문은 묻는 순서대로 담는다."""
+    """값을 쓸 조건과 물을 조건을 나눈다. 질문은 묻는 순서대로 담는다.
+
+    infer_only는 사용자가 템플릿을 골랐을 때 쓴다. 묻지 않고 추론하며, 추론할 수 없는 내용은 빈칸으로 둔다.
+    """
     specs = {spec.name: spec for spec in catalog.tasks()[prediction.task_type].slots}
     unknown = {slot.slot: slot for slot in prediction.slots if not _is_known(slot)}
     vague = [slot for e in expressions if (slot := expression_slot(e)) in unknown]
     drawing = prediction.task_type == catalog.IMAGE
-    if drawing:
+    if infer_only:
+        asked = []
+    elif drawing:
         asked = _in_order([s for s in interview if s in unknown], vague)
     elif prediction.task_type == catalog.WRITING:
         asked = _interview_order([s for s in interview if s in unknown], vague, interview)
@@ -75,7 +81,11 @@ def decide(
             )
         elif default := default_decision(slot.slot, prediction.task_type, document_type):
             decisions.append(default)
-        elif slot.slot in vague or (slot.slot in specs and specs[slot.slot].required):
+        elif (
+            slot.slot in vague
+            or (slot.slot in specs and specs[slot.slot].required)
+            or (infer_only and slot.slot in interview and interview[slot.slot].required)
+        ):
             unresolved.append(slot.slot)
 
     expression_of = {expression_slot(e): e for e in expressions}
@@ -144,16 +154,16 @@ def drop_conflicts(
     예: 군더더기를 덜어 달라고 했으면 "분량은 원문과 비슷하게"를 쓰지 않는다.
     """
     patterns = {spec.name: spec.guess_unless for spec in catalog.tasks()[task_type].slots}
-    chosen = [d.value for d in decisions if d.value and not _is_guess(d)]
+    chosen = [d.value for d in decisions if d.value and not is_guess(d)]
     wanted = " ".join([instruction, *chosen])
     return tuple(
         d
         for d in decisions
-        if not (_is_guess(d) and (p := patterns.get(d.slot)) and p.search(wanted))
+        if not (is_guess(d) and (p := patterns.get(d.slot)) and p.search(wanted))
     )
 
 
-def _is_guess(decision: SlotDecision) -> bool:
+def is_guess(decision: SlotDecision) -> bool:
     guesses = {EvidenceSource.DEFAULT, EvidenceSource.DOCUMENT}
     return bool(decision.evidence) and all(e.source in guesses for e in decision.evidence)
 

@@ -29,3 +29,8 @@ $facts
 <source_material>
 $document
 </source_material>
+
+사용자가 전에 만족한 결과문입니다. 구성과 문체만 참고하고, 내용은 가져오지 않습니다. 지침과 다르면 지침을 따릅니다.
+<previous_result>
+$reference
+</previous_result>

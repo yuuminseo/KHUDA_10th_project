@@ -36,7 +36,7 @@ class OllamaJudge:
         )
         try:
             answer = ollama.chat(
-                self._url, self._model, catalog.judge_guide(), question, limit=1, timeout=self._timeout
+                self._url, self._model, catalog.guide("judge"), question, limit=1, timeout=self._timeout
             ).strip()
             return {"O": True, "X": False}[answer.upper()]
         except ollama.ERRORS as error:

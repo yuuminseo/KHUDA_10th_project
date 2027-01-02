@@ -244,20 +244,9 @@ def condition_rules() -> tuple[ConditionRule, ...]:
 
 
 @cache
-def refine_guide() -> str:
-    return _read("refine.md")
-
-
-@cache
-def judge_guide() -> str:
-    return _read("judge.md")
-
-
-@cache
-def choice_guide(name: str) -> str:
-    """로컬 LLM에 고르게 할 때 보내는 설명."""
-    names = {"작업": "task", "수정 범위": "scope"}
-    return _read(f"intent/{names[name]}.md")
+def guide(name: str) -> str:
+    """LLM에 보내는 설명. 예: refine -> resources/refine.md"""
+    return _read(f"{name}.md")
 
 
 @cache

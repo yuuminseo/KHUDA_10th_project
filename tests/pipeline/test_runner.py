@@ -65,11 +65,14 @@ def test_use_case_1_asks_meaning_once_then_remembers(pipeline):
     assert done.revised_instruction == "목차 군더더기 없이 작성"
     assert done.request.instruction == "목차 깔끔하게 작성"
 
-    # 다른 대화에서도 다시 묻지 않는다.
-    later = pipeline.run(request(FULL + ". 깔끔한 글로", conversation_id="c2"))
+    # 같은 대화에서는 다시 묻지 않는다.
+    later = pipeline.run(request(FULL + ". 깔끔한 글로"))
     assert later.status == "completed"
     meaning = by_slot(later)["표현:깔끔하게"]
     assert (meaning.action, meaning.value) == (Action.INFER, "군더더기 없이")
+    # 저장하겠다고 하지 않았으므로 다른 대화에서는 다시 묻는다.
+    other = pipeline.run(request(FULL + ". 깔끔한 글로", conversation_id="c2"))
+    assert "표현:깔끔하게" in [q.slot for q in other.questions]
 
 
 def test_every_vague_word_is_asked_once_when_writing(pipeline):
@@ -280,7 +283,7 @@ def test_expression_outside_dictionary_is_asked_openly_and_remembered(pipeline):
     assert (asked.expression, asked.options) == ("몽글몽글하게", ())
     done = answer(pipeline, pending, "부드러운 단어로")
     assert done.revised_instruction == "이 글 몽글몽글하게(부드러운 단어로) 고쳐줘"
-    later = pipeline.run(request(text, conversation_id="c2"))
+    later = pipeline.run(request(text))
     assert by_slot(later)["표현:몽글몽글하게"].value == "부드러운 단어로"
 
 

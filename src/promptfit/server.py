@@ -12,11 +12,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pydantic import BaseModel, ValidationError
 
 from .contracts.answer import AnswerCheckRequest, SentenceCheck, SentenceCheckRequest
-from .contracts.pipeline import Answer, NeedsAnswer, PromptRequest
-from .memory.in_memory import InMemoryStore
+from .contracts.memory import Keyword
+from .contracts.pipeline import Answer, Completed, NeedsAnswer, NeedsTemplate, PromptRequest
+from .memory.in_memory import InMemoryStore, InMemoryTemplates
 from .pipeline.answer_check import check_answer, closest
+from .pipeline.classify import OllamaClassifier
 from .pipeline.intent.choice import OllamaChooser
+from .pipeline.intent.llm import OllamaIntentJudge
 from .pipeline.judge import JudgeUnavailable, OllamaJudge
+from .pipeline.ollama import time_limit
 from .pipeline.refine import DEFAULT_MODEL, OllamaRefiner, RefineInput, RefinerUnavailable
 from .pipeline.runner import PromptPipeline
 from .pipeline.splitting import split_prompt
@@ -24,10 +28,10 @@ from .pipeline.splitting import split_prompt
 HOST = "127.0.0.1"
 PORT = 8765
 MAX_BODY = 2_000_000
-PATHS = ("/split", "/run", "/resume", "/check", "/check/sentence")
-# 크롬은 확장 프로그램의 요청이 30초를 넘으면 끊는다. 그 전에 사전만으로 만든 결과를 돌려준다.
+PATHS = ("/split", "/run", "/choose", "/resume", "/template", "/check", "/check/sentence")
+# 크롬은 확장 프로그램의 요청이 30초를 넘으면 끊는다. 한 요청에서 LLM을 여러 번 불러도 모두 합쳐
+# 이 시간을 넘지 않게 하고, 넘으면 사전과 규칙만으로 만든 결과를 돌려준다.
 LLM_TIMEOUT = 25
-CHOICE_TIMEOUT = 20  # 의도 판단이 실패하면 뒤의 LLM은 부르지 않는다.
 
 
 class RunBody(BaseModel):
@@ -52,21 +56,45 @@ class ResumeBody(BaseModel):
     use_llm: bool = True
 
 
+class ChooseBody(BaseModel):
+    pending: NeedsTemplate
+    template_id: str | None = None
+    use_llm: bool = True
+
+
+class TemplateBody(BaseModel):
+    """결과를 템플릿으로 저장한다. template_id가 있으면 그 템플릿을 갱신한다."""
+
+    completed: Completed
+    keyword: Keyword
+    answer: str | None = None
+    template_id: str | None = None
+
+
 class PromptServer(ThreadingHTTPServer):
     # 윈도우에서는 True면 같은 포트에 서버가 두 개 켜질 수 있다.
     allow_reuse_address = sys.platform != "win32"
 
     def __init__(self, port: int = PORT, model: str = DEFAULT_MODEL) -> None:
         super().__init__((HOST, port), Handler)
-        memory = InMemoryStore()  # 두 파이프라인이 같은 메모리를 쓴다.
+        memory, templates = InMemoryStore(), InMemoryTemplates()  # 두 파이프라인이 함께 쓴다.
         self.refiner = OllamaRefiner(model, timeout=LLM_TIMEOUT)
         self.judge = OllamaJudge(model, timeout=LLM_TIMEOUT)
         self._with_llm = PromptPipeline(
-            memory, refiner=self.refiner, chooser=OllamaChooser(model, timeout=CHOICE_TIMEOUT)
+            memory,
+            judge=OllamaIntentJudge(model, timeout=LLM_TIMEOUT),
+            refiner=self.refiner,
+            classifier=OllamaClassifier(model, timeout=LLM_TIMEOUT),
+            chooser=OllamaChooser(model, timeout=LLM_TIMEOUT),
+            templates=templates,
         )
-        self._without_llm = PromptPipeline(memory)
+        self._without_llm = PromptPipeline(memory, templates=templates)
 
     def handle_body(self, path: str, body: bytes) -> BaseModel:
+        with time_limit(LLM_TIMEOUT):
+            return self._handle(path, body)
+
+    def _handle(self, path: str, body: bytes) -> BaseModel:
         if path == "/check":
             return check_answer(AnswerCheckRequest.model_validate_json(body))
         if path == "/check/sentence":
@@ -83,6 +111,14 @@ class PromptServer(ThreadingHTTPServer):
         if path == "/run":
             run = RunBody.model_validate_json(body)
             return self._pipeline(run.use_llm).run(run.request)
+        if path == "/choose":
+            choose = ChooseBody.model_validate_json(body)
+            return self._pipeline(choose.use_llm).choose(choose.pending, choose.template_id)
+        if path == "/template":
+            save = TemplateBody.model_validate_json(body)
+            return self._without_llm.save_template(
+                save.completed, save.keyword, (save.answer or "").strip() or None, save.template_id
+            )
         resume = ResumeBody.model_validate_json(body)
         return self._pipeline(resume.use_llm).resume(resume.pending, *resume.answers)
 

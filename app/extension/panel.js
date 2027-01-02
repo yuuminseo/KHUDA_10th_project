@@ -3,7 +3,7 @@ const SOURCES = {
   request: "지시",
   document: "원본 문서",
   memory: "메모리",
-  model: "로컬 LLM",
+  llm: "추론",
   default: "기본값",
   user_answer: "답변",
 };
@@ -65,6 +65,10 @@ li span:last-child { grid-column: 1 / -1; }
 .status:empty { display: none; }
 .findings { display: flex; flex-direction: column; gap: 8px; }
 .finding { border-left: 3px solid #c77700; background: #fff9ef; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
+.template { text-align: left; display: flex; flex-direction: column; gap: 4px; }
+.template b { font-size: 13px; }
+.template span { overflow-wrap: anywhere; }
+.save { border: 1px solid #d6dce5; border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .warn { color: #7a4300; background: #fff4e0; border-radius: 8px; padding: 10px; overflow-wrap: anywhere; }
 `;
 
@@ -134,6 +138,7 @@ let taken = ""; // 입력창에서 마지막으로 가져온 글
 let useLlm = true;
 let job = 0; // 처리 중에 화면을 바꾸면 늦게 온 답을 버린다.
 let made = null; // 마지막으로 입력창에 넣은 프롬프트의 원본 문서와 조건. 답변을 검사할 때 쓴다.
+let saved = null; // 저장했거나 골라 쓴 템플릿 { id, keyword, completed }. 답변을 예시로 더할 때 쓴다.
 let check = { document: "", answer: "" };
 const newChat = crypto.randomUUID();
 const OFFLINE =
@@ -270,12 +275,15 @@ function showTopic(warning = null) {
     start.disabled = false;
     input.focus();
   };
+  const llm = el("input", { type: "checkbox", checked: useLlm, onchange: () => (useLlm = llm.checked) });
   show(
     alertBox(warning),
+    answerBox(),
     el("h3", { className: "question", textContent: title }),
     el("p", { className: "muted", textContent: guide }),
     input,
     ...(mode === "image" && composer.target === "claude" ? imageTargets() : []),
+    mode === "generate" ? el("label", {}, llm, "로컬 LLM으로 판단 (몇 초 더 걸림)") : null,
     start,
     el("p", { className: "muted", textContent: "예시로 시작하기" }),
     el(
@@ -349,7 +357,7 @@ function showRevise(warning = null) {
     documentBox,
     el("h3", { textContent: "어떻게 고칠까요?" }),
     instructionBox,
-    el("label", {}, llm, "애매한 요청은 로컬 LLM으로 판단하고 보충 (몇 초 더 걸림)"),
+    el("label", {}, llm, "로컬 LLM으로 판단 (몇 초 더 걸림)"),
     start,
   );
   (source.document ? instructionBox : documentBox).focus();
@@ -369,8 +377,10 @@ async function request(path, body) {
   );
   const reply = await send(path, body);
   if (current !== job) return;
-  if (reply.result?.status === "needs_answer") showQuestion(reply.result);
-  else if (reply.result) showResult(reply.result, body.pending);
+  const { result } = reply;
+  if (result?.status === "needs_template") showTemplates(result);
+  else if (result?.status === "needs_answer") showQuestion(result);
+  else if (result) showResult(result, body.pending);
   else showStart(reply.offline ? OFFLINE : reply.error);
 }
 
@@ -393,6 +403,123 @@ function taskPicker({ request: { task_type: chosen, instruction }, task_type: ta
         el("button", { textContent, ariaPressed: String(value === task), onclick: () => pick(value) }),
       ),
     ),
+  );
+}
+
+// --- 템플릿 ---
+
+const summary = (conditions) =>
+  Object.entries(conditions).map(([slot, value]) => `${slotName(slot)}: ${value}`).join(" · ");
+
+/** 저장해 둔 템플릿 가운데 하나를 고르거나, 쓰지 않고 새로 만든다. */
+function showTemplates(pending) {
+  job += 1;
+  const choose = (template_id) => request("/choose", { pending, template_id, use_llm: useLlm });
+  const cards = pending.templates.map((template) =>
+    el(
+      "button",
+      { className: "template", onclick: () => choose(template.id) },
+      el("b", { textContent: summary(template.conditions) || "정한 조건 없음" }),
+      el("span", { className: "muted", textContent: shorten(template.instruction) }),
+      el("span", {
+        className: "muted",
+        textContent: [
+          `${template.use_count}번 사용`,
+          new Date(template.last_used_at).toLocaleDateString("ko-KR"),
+          template.answer ? "결과문 예시 있음" : "",
+        ].filter(Boolean).join(" · "),
+      }),
+    ),
+  );
+  show(
+    el("h3", { className: "question", textContent: `"${pending.keyword}" 템플릿을 쓸까요?` }),
+    el("p", { className: "muted", textContent: "고르면 저장한 조건을 그대로 쓰고 질문하지 않습니다." }),
+    el("div", { className: "options" }, ...cards),
+    el(
+      "div",
+      { className: "row" },
+      el("button", { textContent: "이전", onclick: () => showStart() }),
+      el("button", { textContent: "쓰지 않고 새로 만들기", onclick: () => choose(null) }),
+    ),
+  );
+  cards[0].focus();
+}
+
+const shorten = (text) => (text.length > 60 ? `${text.slice(0, 60)}…` : text);
+
+/** 결과 화면에서 템플릿으로 저장할지 묻는다. 누르지 않으면 저장하지 않는다. */
+function saveBox(result) {
+  const used = result.template;
+  if (used && !result.template_changed) {
+    if (!used.answer) saved = { id: used.id, keyword: used.keyword, completed: result };
+    return null;
+  }
+  const box = el("section", { className: "save", ariaLabel: "템플릿 저장" });
+  const status = el("p", { className: "muted status", role: "status" });
+  const keyword = el("input", {
+    type: "text",
+    maxLength: 40,
+    ariaLabel: "키워드",
+    value: used?.keyword ?? [result.document_type, result.task_type].filter(Boolean).join(" "),
+    oninput: () => buttons.forEach((button) => (button.disabled = !keyword.value.trim())),
+  });
+  const save = async (template_id) => {
+    buttons.forEach((button) => (button.disabled = true));
+    const reply = await send("/template", { completed: result, keyword: keyword.value, template_id });
+    if (!reply.result) {
+      buttons.forEach((button) => (button.disabled = false));
+      status.textContent = reply.offline ? OFFLINE : reply.error;
+      return;
+    }
+    saved = { id: reply.result.id, keyword: reply.result.keyword, completed: result };
+    box.replaceChildren(
+      el("p", { role: "status", textContent: `"${saved.keyword}"(으)로 저장했습니다. 비슷한 요청을 하면 다시 보여 드립니다.` }),
+    );
+  };
+  const buttons = used
+    ? [
+        el("button", { className: "primary", textContent: "템플릿 갱신", onclick: () => save(used.id) }),
+        el("button", { textContent: "새 템플릿으로 저장", onclick: () => save(null) }),
+      ]
+    : [el("button", { textContent: "이 키워드로 저장", onclick: () => save(null) })];
+  box.append(
+    el("h3", { textContent: used ? "템플릿과 달라진 조건이 있습니다" : "이 키워드로 저장할까요?" }),
+    el("p", {
+      className: "muted",
+      textContent: used
+        ? "갱신하지 않으면 저장해 둔 템플릿이 그대로 남습니다."
+        : "저장하면 다음에 비슷한 요청을 할 때 같은 조건을 다시 쓸 수 있습니다.",
+    }),
+    keyword,
+    el("div", { className: "row" }, ...buttons),
+    status,
+  );
+  return box;
+}
+
+/** 저장한 템플릿으로 받은 답변이 마음에 들면 결과문 예시로 더한다. */
+function answerBox() {
+  const answer = composer.readAnswer();
+  const fits = saved && made?.completed === saved.completed && saved.completed.request.mode !== "image";
+  if (!fits || !answer || answer === made.previousAnswer) return null;
+  const { id, keyword, completed } = saved;
+  const status = el("p", { className: "muted status", role: "status" });
+  const button = el("button", {
+    textContent: "이 답변을 예시로 저장",
+    onclick: async () => {
+      button.disabled = true;
+      const reply = await send("/template", { completed, keyword, answer, template_id: id });
+      button.disabled = Boolean(reply.result);
+      if (reply.result && saved?.id === id) saved = null;
+      status.textContent = reply.result ? "저장했습니다." : reply.offline ? OFFLINE : reply.error;
+    },
+  });
+  return el(
+    "section",
+    { className: "save", ariaLabel: "답변 저장" },
+    el("p", { textContent: `방금 받은 답변이 마음에 드나요? "${keyword}" 템플릿에 예시로 넣어 두면 다음에도 비슷하게 씁니다.` }),
+    button,
+    status,
   );
 }
 
@@ -521,6 +648,7 @@ function showResult(result, pending = null) {
       insert.disabled = true;
       const previousAnswer = composer.readAnswer();
       made = {
+        completed: result,
         document: result.request.document ?? "",
         task_type: result.task_type,
         conditions: Object.fromEntries(result.decisions.map((d) => [d.slot, d.value])),
@@ -539,7 +667,9 @@ function showResult(result, pending = null) {
     textContent: "복사",
     onclick: async () => (status.textContent = (await copy()) ? "복사했습니다." : "복사하지 못했습니다."),
   });
-  const back = pending
+  const back = pending?.status === "needs_template"
+    ? el("button", { textContent: "템플릿 다시 고르기", onclick: () => showTemplates(pending) })
+    : pending
     ? el("button", { textContent: "답 고치기", onclick: () => showQuestion(pending) })
     : el("button", { textContent: "처음으로", onclick: () => showStart() });
   const item = (name, source, value) =>
@@ -559,8 +689,8 @@ function showResult(result, pending = null) {
         result.request.mode === "image"
           ? "이미지 생성"
           : result.request.mode === "generate"
-          ? `글 생성${documentLength ? ` · 참고 자료 ${documentLength.toLocaleString()}자` : ""}`
-          : `${result.task_type} · 원본 문서 ${documentLength ? `${documentLength.toLocaleString()}자` : "없음"}`,
+          ? `글 생성${result.document_type ? ` · ${result.document_type}` : ""}${documentLength ? ` · 참고 자료 ${documentLength.toLocaleString()}자` : ""}`
+          : `${result.task_type}${result.document_type ? ` · ${result.document_type}` : ""} · 원본 문서 ${documentLength ? `${documentLength.toLocaleString()}자` : "없음"}`,
     }),
     taskPicker(result),
     el(
@@ -575,6 +705,7 @@ function showResult(result, pending = null) {
     ...result.issues.map((issue) => el("p", { className: "warn", textContent: issue.message })),
     el("h3", { textContent: "최적화 프롬프트" }),
     prompt,
+    saveBox(result),
     el("div", { className: "actions" }, status, el("div", { className: "row" }, insert, copyButton, back)),
   );
   insert.focus({ preventScroll: true });
@@ -605,6 +736,7 @@ function showCheckInput(warning = null) {
   const start = el("button", { className: "primary", textContent: "검사하기", disabled: !ready(), onclick: runCheck });
   show(
     alertBox(warning),
+    answerBox(),
     el("h3", { textContent: "원본 문서" }),
     box("document", "원본 문서", "고치기 전의 글을 붙여넣어 주세요."),
     el("h3", { textContent: "AI의 답변" }),

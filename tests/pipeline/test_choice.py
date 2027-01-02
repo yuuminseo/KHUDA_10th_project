@@ -1,32 +1,33 @@
-"""규칙이 확신하지 못할 때만 LLM에 묻고, 고른 값을 확정하거나 저장하지 않는지 확인한다."""
+"""규칙이 작업 유형을 확신하지 못할 때만 LLM에 묻고, 고른 작업을 끝까지 유지하는지 확인한다."""
+
+import json
 
 import pytest
 
-from promptfit.contracts.pipeline import Action, Answer, EvidenceSource, PromptMode, PromptRequest
-from promptfit.memory.in_memory import InMemoryStore
+from promptfit.contracts.pipeline import Answer, NeedsTemplate, PromptMode, PromptRequest
+from promptfit.memory.in_memory import InMemoryStore, InMemoryTemplates
 from promptfit.pipeline import catalog, ollama
-from promptfit.pipeline.intent.choice import SCOPE, TASK, ChooserUnavailable, OllamaChooser
+from promptfit.pipeline.intent.choice import OllamaChooser
 from promptfit.pipeline.runner import PromptPipeline
 
 DOCUMENT = "비밀 본문이다. 기온이 오르고 있다."
+SCOPE = "수정 범위"
 
 
 class FakeChooser:
-    def __init__(self, **picks):
-        self.picks = {"작업": None, SCOPE: None} | {k.replace("_", " "): v for k, v in picks.items()}
+    def __init__(self, picked=None):
+        self.picked = picked
         self.calls = []
 
-    def choose(self, name, options, instruction):
-        self.calls.append((name, options, instruction))
-        return self.picks[name]
+    def task(self, instruction):
+        self.calls.append(instruction)
+        return self.picked
 
 
-class BrokenChooser:
-    calls = 0
-
-    def choose(self, name, options, instruction):
-        self.calls += 1
-        raise ChooserUnavailable("연결 실패")
+class BrokenChooser(FakeChooser):
+    def task(self, instruction):
+        super().task(instruction)
+        raise ollama.LLMUnavailable("연결 실패")
 
 
 class FakeRefiner:
@@ -37,21 +38,24 @@ class FakeRefiner:
         return ()
 
 
-def run(chooser, instruction, memory=None, refiner=None, **fields):
-    pipeline = PromptPipeline(memory or InMemoryStore(), chooser=chooser, refiner=refiner)
+def ask(instruction, **fields):
     request = {"user_id": "u", "document": DOCUMENT, "target_model": "gpt", "mode": PromptMode.REVISE}
-    return pipeline.run(PromptRequest(instruction=instruction, **(request | fields)))
+    return PromptRequest(instruction=instruction, **(request | fields))
 
 
-def by_slot(result):
-    return {d.slot: d for d in result.decisions}
+def run(chooser, instruction, **fields):
+    return PromptPipeline(InMemoryStore(), chooser=chooser).run(ask(instruction, **fields))
+
+
+def slots(result):
+    return [q.slot for q in result.questions]
 
 
 def test_unsure_task_is_chosen_and_its_conditions_are_used():
-    result = run(FakeChooser(작업="요약"), "결론만 뽑아줘")
+    result = run(FakeChooser("요약"), "결론만 뽑아줘")
     assert result.task_type == "요약"
     assert result.task_confidence < 1  # 화면에서 확인받을 수 있게 확정하지 않는다
-    assert "분량" in [q.slot for q in result.questions] and SCOPE not in by_slot(result)
+    assert "분량" in slots(result) and SCOPE not in slots(result)
 
 
 @pytest.mark.parametrize(
@@ -71,80 +75,42 @@ def test_new_text_and_images_do_not_call_the_model(mode):
     assert chooser.calls == []
 
 
-def test_document_is_not_sent():
+def test_only_the_instruction_is_sent():
     chooser = FakeChooser()
     run(chooser, "흐름이 끊겨")
-    run(chooser, "틀린 데 고쳐줘")
-    assert [name for name, *_ in chooser.calls] == [TASK, SCOPE]
-    assert "비밀" not in str(chooser.calls)
+    assert chooser.calls == ["흐름이 끊겨"]
 
 
-def test_model_that_does_not_know_keeps_the_rules():
-    with_model, without = run(FakeChooser(), "흐름이 끊겨"), run(None, "흐름이 끊겨")
-    assert with_model == without
+@pytest.mark.parametrize("instruction", ["단락 배치가 이상해 고쳐줘", "틀린 데 고쳐줘"])
+def test_scope_is_asked_to_the_user_not_the_model(instruction):
+    chooser = FakeChooser()
+    result = run(chooser, instruction)
+    assert chooser.calls == [] and SCOPE in slots(result)
 
 
-def test_chosen_scope_is_inferred_not_confirmed():
-    result = run(FakeChooser(수정_범위="문단 구성까지"), "단락 배치가 이상해 고쳐줘")
-    assert result.status == "completed"
-    scope = by_slot(result)[SCOPE]
-    assert (scope.action, scope.value) == (Action.INFER, "문단 구성까지")
-    assert scope.evidence[0].source is EvidenceSource.MODEL
+def test_scope_is_asked_even_when_the_task_was_chosen():
+    result = run(FakeChooser("교정"), "길어서 못 읽겠어")
+    assert result.task_type == "교정" and SCOPE in slots(result)
 
 
-def test_spelling_only_is_confirmed_by_the_user():
-    result = run(FakeChooser(수정_범위="맞춤법만"), "낱말만 자연스러운 걸로 고쳐줘")
-    assert result.question.slot == SCOPE and result.question.options[0] == "맞춤법만"
-
-
-def test_scope_is_not_guessed_on_top_of_a_guessed_task():
-    result = run(FakeChooser(작업="교정", 수정_범위="문단 구성까지"), "길어서 못 읽겠어")
-    assert result.task_type == "교정" and SCOPE in [q.slot for q in result.questions]
-
-
-def test_chosen_value_is_not_remembered():
-    memory = InMemoryStore()
-    run(FakeChooser(수정_범위="문단 구성까지"), "단락 배치가 이상해 고쳐줘", memory, conversation_id="c")
-    again = run(None, "이 글 고쳐줘", memory, conversation_id="c")
-    assert SCOPE in [q.slot for q in again.questions]
-
-
-def test_answered_scope_wins_over_the_model():
-    memory, chooser = InMemoryStore(), FakeChooser(수정_범위="맞춤법만")
-    pipeline = PromptPipeline(memory)
-    pending = run(None, "이 글 고쳐줘", memory, conversation_id="c")
-    pipeline.resume(pending, Answer(slot=SCOPE, value="문단 구성까지"))
-    result = run(chooser, "틀린 데 고쳐줘", memory, conversation_id="c")
-    assert by_slot(result)[SCOPE].value == "문단 구성까지" and chooser.calls == []
+@pytest.mark.parametrize("chooser", [FakeChooser(), BrokenChooser()])
+def test_unknown_or_broken_model_keeps_the_rules(chooser):
+    assert run(chooser, "흐름이 끊겨") == run(None, "흐름이 끊겨")
+    assert len(chooser.calls) == 1
 
 
 def test_resume_keeps_the_chosen_task():
-    chooser = FakeChooser(작업="요약")
-    pending = run(chooser, "결론만 뽑아줘")
-    done = PromptPipeline(InMemoryStore(), chooser=BrokenChooser()).resume(
+    pending = run(FakeChooser("요약"), "결론만 뽑아줘")
+    again = BrokenChooser()
+    done = PromptPipeline(InMemoryStore(), chooser=again).resume(
         pending, Answer(slot="분량", value="3줄 이내")
     )
     assert done.task_type == "요약" and "요약" in done.prompt and "3줄 이내" in done.prompt
-
-
-def test_broken_model_is_asked_once_and_rules_continue():
-    chooser, refiner = BrokenChooser(), FakeRefiner()
-    result = run(chooser, "흐름이 끊겨", refiner=refiner)
-    assert (chooser.calls, refiner.calls) == (1, 0)
-    assert result == run(None, "흐름이 끊겨")
-
-
-def test_broken_model_is_reported_when_the_prompt_is_finished():
-    memory, refiner = InMemoryStore(), FakeRefiner()
-    pending = run(None, "이 글 고쳐줘", memory, conversation_id="c")
-    PromptPipeline(memory).resume(pending, Answer(slot=SCOPE, value="문장 표현까지"))
-    result = run(BrokenChooser(), "흐름이 끊겨", memory, refiner, conversation_id="c")
-    assert result.status == "completed" and refiner.calls == 0
-    assert any("LLM을 쓰지 못해" in issue.message for issue in result.issues)
+    assert again.calls == []
 
 
 def test_user_choice_wins_over_rules_and_model():
-    chooser = FakeChooser(작업="교정")
+    chooser = FakeChooser("교정")
     result = run(chooser, "결론만 뽑아줘", task_type="요약")
     assert (result.task_type, result.task_confidence) == ("요약", 1) and chooser.calls == []
     assert run(None, "3줄로 요약해줘", task_type="교정").task_type == "교정"
@@ -152,23 +118,57 @@ def test_user_choice_wins_over_rules_and_model():
         run(None, "결론만 뽑아줘", task_type="작성")
 
 
-def test_guides_list_every_option():
-    scope = next(s for s in catalog.tasks()["교정"].slots if s.name == SCOPE)
-    for name, options in ((TASK, catalog.EDITING), (SCOPE, scope.options)):
-        for option in (*options, "모름"):
-            assert f"\n- {option}:" in catalog.choice_guide(name)
+@pytest.mark.parametrize("use_template", [True, False])
+def test_templates_follow_the_chosen_task(use_template):
+    """규칙만으로는 교정으로 보는 요청도, LLM이 요약으로 고르면 요약 템플릿을 보여주고 그대로 이어 간다."""
+    chooser = FakeChooser("요약")
+    pipeline = PromptPipeline(InMemoryStore(), chooser=chooser, templates=InMemoryTemplates())
+    first = pipeline.run(ask("결론만 뽑아줘"))
+    done = pipeline.resume(first, Answer(slot="분량", value="3줄 이내"))
+    saved = pipeline.save_template(done, "결론")
+
+    offer = pipeline.run(ask("결론만 뽑아줘"))
+    assert offer.status == "needs_template" and offer.task_type == "요약"
+    offer = NeedsTemplate.model_validate_json(offer.model_dump_json())
+    calls = len(chooser.calls)
+    result = pipeline.choose(offer, saved.id if use_template else None)
+    assert len(chooser.calls) == calls  # 다시 고르지 않는다
+    assert (result.task_type, result.task_confidence) == ("요약", offer.task_confidence)
+    assert result.status == ("completed" if use_template else "needs_answer")
 
 
-@pytest.mark.parametrize(
-    ("answer", "expected"), [('{"작업": "요약"}', "요약"), ('{"작업": "모름"}', None)]
-)
+def test_classified_document_type_keeps_the_chosen_task():
+    class Classifier:
+        def document_type(self, instruction, document):
+            return "보고서"
+
+        def keyword(self, instruction, keywords):
+            return None
+
+    pipeline = PromptPipeline(InMemoryStore(), chooser=FakeChooser("요약"), classifier=Classifier())
+    result = pipeline.run(ask("결론만 뽑아줘"))
+    assert (result.task_type, result.document_type) == ("요약", "보고서")
+
+
+def test_spelling_only_adds_no_llm_directives():
+    refiner = FakeRefiner()
+    PromptPipeline(InMemoryStore(), refiner=refiner).run(ask("둘째 문단이 이상한데 맞춤법만 고쳐줘"))
+    assert refiner.calls == 0
+
+
+def test_guide_lists_every_option():
+    for option in (*catalog.EDITING, "모름"):
+        assert f"\n- {option}:" in catalog.guide("task")
+
+
+@pytest.mark.parametrize(("answer", "expected"), [("요약", "요약"), ("모름", None)])
 def test_ollama_answer(monkeypatch, answer, expected):
-    monkeypatch.setattr(ollama, "chat", lambda *args, **kwargs: answer)
-    assert OllamaChooser().choose(TASK, catalog.EDITING, "결론만 뽑아줘") == expected
+    monkeypatch.setattr(ollama, "chat", lambda *args, **kwargs: json.dumps({"작업": answer}))
+    assert OllamaChooser().task("결론만 뽑아줘") == expected
 
 
 @pytest.mark.parametrize("answer", ["요약", '{"작업": "번역"}', "{}"])
 def test_unreadable_answer(monkeypatch, answer):
     monkeypatch.setattr(ollama, "chat", lambda *args, **kwargs: answer)
-    with pytest.raises(ChooserUnavailable):
-        OllamaChooser().choose(TASK, catalog.EDITING, "결론만 뽑아줘")
+    with pytest.raises(ollama.LLMUnavailable):
+        OllamaChooser().task("결론만 뽑아줘")

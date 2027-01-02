@@ -79,6 +79,7 @@ def test_llm_is_not_called_when_dictionary_covers_everything(instruction):
     ("instruction", "known", "expected"),
     [
         ("깔끔하게 고쳐줘", ["깔끔하게"], ""),
+        ("이 강의자료 요약해줘", [], ""),
         ("깔끔하고 자연스럽게 고쳐줘", ["깔끔하게"], "자연스럽게"),
         ("글이 좀 밋밋해 살려줘", [], "글이 밋밋해 살려"),
         ("맞춤법만 고쳐줘. 둘째 문단이 너무 길어", [], "둘째 문단이 너무 길어"),

@@ -23,7 +23,7 @@ _FILLER = re.compile(r"^(?:(?:이번|이|그|좀|그냥|나|내가|저는|혹시
 _AS_REFERENCE = re.compile(r"바탕으로|토대로|기반으로|참고|활용해|이용해|(?:자료|내용|글|메모|문서|회의록)으?로\s")
 # 어느 지시에나 나오는 말이라 따로 지침으로 만들 필요가 없다.
 _ROUTINE = re.compile(
-    r"(?:이|위|아래|다음|첨부한)\s*(?:글|문서|문장|내용|자료|메일|이메일|보고서|기획서|논문|에세이)\S*"
+    r"(?:이|위|아래|다음|첨부한)\s*(?:강의\s?자료|강의록|수업|필기|기사|회의록|글|문서|문장|내용|자료|메일|이메일|보고서|기획서|논문|에세이)\S*"
     r"|(?:다듬|고쳐|고치|바꿔|바꾸|교정|수정|정리|요약|작성|써|만들|손봐|부탁|변경|변환|없애|봐)\S*"
     r"|(?:해|하)?\s?(?:줘|주세요|줄래|주실|주시|주라)\S*"
 )
@@ -34,6 +34,8 @@ _DETAILS = 6  # 조건으로 처리하고 남은 말이 이만큼 있으면 글�
 _TOPIC_HINT = 4
 _QUOTE = 90  # 질문에 보여줄 원본 문장의 최대 길이
 _TEXT_FOR_IMAGE = re.compile(r"(?:글|문구|설명|대본|캡션|제목)[을를]?\s*(?:\S+\s)?(?:만들|생성|뽑아|지어|추천)")
+# "소설처럼 써줘"는 글 종류가 아니라 모호한 표현이고, "일기 예보"는 일기가 아니다.
+_NOT_A_TYPE = r"(?!처럼|같이|답게|스럽|\s?예보)"
 _REWRITE = re.compile(r"(?:다시|고쳐)\s*써")
 
 _TONES = {
@@ -59,14 +61,20 @@ def analyze(
     instruction: str,
     document: str | None = None,
     mode: PromptMode | None = None,
+    document_type: str | None = None,
     task: tuple[str, float] | None = None,
 ) -> Analysis:
-    """task는 이미 정한 작업 유형과 신뢰도. 없으면 규칙으로 찾는다."""
+    """document_type은 이미 아는 글 종류(LLM의 분류나 템플릿). 없으면 사전으로 찾는다.
+
+    task는 이미 정한 작업 유형과 신뢰도. 없으면 규칙으로 찾는다.
+    """
     task_type, task_confidence = task or find_task(instruction, document is not None, mode)
     if task_type == catalog.IMAGE:
         return _analyze_image(instruction, task_confidence)
-    document_type = find_document_type(instruction) or (
-        find_document_type(_title(document)) if document else None
+    document_type = (
+        document_type
+        or find_document_type(instruction)
+        or (find_document_type(_title(document)) if document else None)
     )
     explicit = _find_conditions(instruction, task_type)
     expressions = tuple(dict.fromkeys(f.expression for f in find_expressions(instruction)))
@@ -271,10 +279,10 @@ def _title(document: str) -> str:
 def find_document_type(instruction: str) -> str | None:
     """가장 뒤에 나온 문서 이름을 고른다. 예: "논문을 바탕으로 보고서 써줘" -> 보고서."""
     found = [
-        (instruction.rfind(word), name)
+        (match.start(), name)
         for name, words in catalog.document_types().items()
         for word in words
-        if word in instruction
+        for match in re.finditer(re.escape(word) + _NOT_A_TYPE, instruction)
     ]
     return max(found)[1] if found else None
 
