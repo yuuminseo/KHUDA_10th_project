@@ -10,7 +10,7 @@ from promptfit.pipeline.runner import PromptPipeline
 DOCUMENT = "기온이 오르고 있다.\n\n농업 생산량이 줄었다."
 OUTPUT = "수정된 문서 전체만 바로 출력합니다"
 PRINCIPLE = "사실, 수치, 출처를 추가하지 않습니다"
-DIRECTIVE = "번역투와 어색한 표현을 우리말답게"
+DIRECTIVE = "한국어 문장 구조로 바꿉니다"
 
 
 def prompt_for(model, instruction="자연스럽게 다듬어 줘", answer=None, document=DOCUMENT):
@@ -47,7 +47,7 @@ def test_gemini_puts_constraints_first_and_task_last():
     assert in_order(
         prompt, "<role>", PRINCIPLE, OUTPUT, "<example>", DOCUMENT, "위 원본 문서를", DIRECTIVE
     )
-    assert '요청의 "자연스럽게"는 "번역투와 어색한 표현 없이"라는 뜻입니다.' in prompt
+    assert '요청의 "자연스럽게"는 "번역투를 고쳐서"라는 뜻입니다.' in prompt
     assert "\n#" not in prompt  # 태그와 마크다운 제목을 섞지 않는다
 
 

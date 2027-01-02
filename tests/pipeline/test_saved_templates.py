@@ -67,7 +67,7 @@ def test_nothing_is_saved_until_the_user_agrees(templates):
     assert templates._items == {}
     saved = save_summary(pipeline)
     # 기본값이나 원본에서 온 값은 다음 글에서 새로 정한다.
-    assert saved.conditions == {"표현:깔끔하게": "문장을 짧게", "분량": "3줄 이내"}
+    assert saved.conditions == {"표현:깔끔하게": "긴 문장을 나눠서", "분량": "3줄 이내"}
     assert (saved.instruction, saved.document, saved.use_count) == (SUMMARIZE, DOCUMENT, 0)
 
 

@@ -22,15 +22,15 @@ def run(instruction, answer=None):
 
 
 def test_vague_instruction_becomes_directives():
-    result = run("이 보고서 좀 자연스럽게 다듬어 줘", "번역투와 어색한 표현 없이")
-    assert result.revised_instruction == "이 보고서 좀 번역투와 어색한 표현 없이 다듬어 줘"
+    result = run("이 보고서 좀 자연스럽게 다듬어 줘", "번역투를 고쳐서")
+    assert result.revised_instruction == "이 보고서 좀 번역투를 고쳐서 다듬어 줘"
     prompt = result.prompt
     assert result.revised_instruction in prompt
     assert "자연스럽게" not in prompt
     directives = prompt.split("<instructions>")[1].split("</instructions>")[0]
     assert "문단의 순서와 구성은 바꾸지 않습니다" in directives
     assert "문장 끝은 '~다'로 통일합니다" in directives
-    assert "번역투와 어색한 표현을 우리말답게" in directives
+    assert "한국어 문장 구조로 바꿉니다" in directives
     assert "다듬어 줘" not in directives  # 사용자의 말투가 그대로 들어가지 않는다
 
 
@@ -49,9 +49,9 @@ def test_condition_becomes_directive(instruction, expected):
 
 
 def test_second_vague_expression_is_not_dropped():
-    result = run("깔끔하고 자연스럽게 고쳐줘", "군더더기 없이")
+    result = run("깔끔하고 자연스럽게 고쳐줘", "꾸밈말과 빈말을 빼서")
     assert result.unresolved_slots == ("표현:자연스럽게",)
-    assert result.revised_instruction == "깔끔하고(군더더기 없이) 자연스럽게 고쳐줘"
+    assert result.revised_instruction == "깔끔하고(꾸밈말과 빈말을 빼서) 자연스럽게 고쳐줘"
     assert '"자연스럽게" 해 달라는 요청을' in result.prompt
 
 

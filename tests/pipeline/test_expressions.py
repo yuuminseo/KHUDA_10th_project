@@ -47,11 +47,11 @@ def test_find(instruction, expected):
 @pytest.mark.parametrize(
     ("instruction", "meaning", "expected"),
     [
-        ("깔끔하게 고쳐줘", "군더더기 없이", "군더더기 없이 고쳐줘"),
+        ("깔끔하게 고쳐줘", "꾸밈말과 빈말을 빼서", "꾸밈말과 빈말을 빼서 고쳐줘"),
         ("깔끔하게 고쳐줘", "표로 정리", "표로 정리해서 고쳐줘"),
-        ("더 깔끔한 글로 바꿔줘", "군더더기 없이", "더 깔끔한(군더더기 없이) 글로 바꿔줘"),
+        ("더 깔끔한 글로 바꿔줘", "꾸밈말과 빈말을 빼서", "더 깔끔한(꾸밈말과 빈말을 빼서) 글로 바꿔줘"),
         ("깔끔하게 고쳐줘", "내가 직접 쓴 뜻", "깔끔하게(내가 직접 쓴 뜻) 고쳐줘"),
-        ("깔끔하게, 정말 깔끔하게 고쳐줘", "문장을 짧게", "문장을 짧게, 정말 문장을 짧게 고쳐줘"),
+        ("깔끔하게, 정말 깔끔하게 고쳐줘", "긴 문장을 나눠서", "긴 문장을 나눠서, 정말 긴 문장을 나눠서 고쳐줘"),
     ],
 )
 def test_revise(instruction, meaning, expected):
@@ -76,3 +76,80 @@ def test_meaning_does_not_repeat_the_expression():
     for item in catalog.ambiguous_expressions().values():
         for meaning in item.meanings:
             assert item.expression[:-1] not in meaning, (item.expression, meaning)
+
+
+def _choices() -> set[str]:
+    """사용자가 보는 모든 선택지: 표현의 뜻과 글 종류별 양식."""
+    meanings = {m for item in catalog.ambiguous_expressions().values() for m in item.meanings}
+    return meanings | {form for forms in catalog.document_forms().values() for form in forms}
+
+
+# 사전이 찾지만 모호하지 않은 말. 찾은 말과 이유를 적는다. 지금은 없다.
+ALLOWED_IN_DIRECTIVES: dict[str, str] = {}
+
+
+def test_choices_and_directives_have_no_vague_words():
+    """고른 뜻이 지시문에 들어가거나 타겟 AI에 가면, 그 안에 다시 모호한 말이 있으면 안 된다."""
+    sentences = catalog.directives()["표현"]
+    for choice in sorted(_choices()):
+        assert not find_expressions(choice), choice
+        found = {f.text for f in find_expressions(sentences[choice])} - set(ALLOWED_IN_DIRECTIVES)
+        assert not found, (choice, found)
+
+
+def test_directive_does_not_just_repeat_the_choice():
+    sentences = catalog.directives()["표현"]
+    for choice in _choices():
+        assert sentences[choice].removesuffix(".") not in (f"{choice} 씁니다", f"{choice} 바꿉니다"), choice
+
+
+def test_choices_are_short_and_distinct():
+    for choice in _choices():
+        assert len(choice) <= 17, choice
+    for item in catalog.ambiguous_expressions().values():
+        assert len(set(item.meanings)) == len(item.meanings) == 3, item.expression
+
+
+def test_every_form_choice_has_a_directive_and_a_document_type():
+    sentences = catalog.directives()["표현"]
+    assert set(catalog.document_forms()) == set(catalog.document_types())
+    for forms in catalog.document_forms().values():
+        assert 1 <= len(forms) <= 2
+        assert set(forms) <= set(sentences), forms
+
+
+def test_form_choices_are_added_only_for_form_expressions():
+    generic = catalog.GENERIC_FORM
+    assert generic in catalog.ambiguous_expressions()["무난하게"].meanings
+    # 글 종류를 알면 기본 양식 대신 그 글의 양식을 고르게 한다.
+    options = catalog.expression_options("무난하게", "공지문")
+    assert "공지 양식에 맞춰서" in options and generic not in options
+    # 기본 양식 후보가 없는 표현은 뒤에 붙인다.
+    assert catalog.expression_options("깔끔하게", "보고서")[-2:] == ("보고서 양식에 맞춰서", "개조식 보고서로")
+    # 글 종류를 모르거나, 양식에 관한 표현이 아니면 그대로다.
+    assert catalog.expression_options("무난하게") == catalog.ambiguous_expressions()["무난하게"].meanings
+    assert catalog.expression_options("자연스럽게", "공지문") == catalog.ambiguous_expressions()["자연스럽게"].meanings
+
+
+def test_form_choice_replaces_the_expression():
+    assert revise("깔끔하게 고쳐줘", {"깔끔하게": "공지 양식에 맞춰서"}) == "공지 양식에 맞춰서 고쳐줘"
+    # 양식에 관한 표현이 아니면 사용자가 직접 쓴 뜻처럼 괄호로 붙인다.
+    assert revise("자연스럽게 고쳐줘", {"자연스럽게": "공지 양식에 맞춰서"}) == "자연스럽게(공지 양식에 맞춰서) 고쳐줘"
+
+
+def test_meaning_slots_point_to_real_values():
+    """뜻과 같은 조건 값은 조건 목록에 있는 조건이고, 지침이나 조건 규칙이 아는 값이어야 한다."""
+    slots = {spec.name: spec for task in catalog.tasks().values() for spec in task.slots}
+    directives = catalog.directives()
+    for choice, link in catalog.meaning_slots().items():
+        assert choice in _choices(), choice
+        assert link.slot in slots, link
+        known = (
+            link.value in directives.get(link.slot, {})
+            or link.value in slots[link.slot].options
+            or any(
+                rule.slot == link.slot and (rule.value == link.value or rule.pattern.fullmatch(link.value))
+                for rule in catalog.condition_rules()
+            )
+        )
+        assert known, (choice, link)

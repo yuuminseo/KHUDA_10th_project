@@ -59,18 +59,18 @@ def test_use_case_1_asks_meaning_once_then_remembers(pipeline):
     assert isinstance(pending, NeedsAnswer)
     question = next(q for q in pending.questions if q.expression)
     assert question.expression == "깔끔하게"
-    assert "군더더기 없이" in question.options
+    assert "꾸밈말과 빈말을 빼서" in question.options
 
-    done = pipeline.resume(pending, Answer(slot=question.slot, value="군더더기 없이"))
-    assert "- 중복되는 말과 불필요한 수식어를 덜어 냅니다." in done.prompt
-    assert done.revised_instruction == "목차 군더더기 없이 고쳐줘"
+    done = pipeline.resume(pending, Answer(slot=question.slot, value="꾸밈말과 빈말을 빼서"))
+    assert "- '매우', '정말' 같은 꾸밈말과" in done.prompt
+    assert done.revised_instruction == "목차 꾸밈말과 빈말을 빼서 고쳐줘"
     assert done.request.instruction == "목차 깔끔하게 고쳐줘"
 
     # 같은 대화에서는 다시 묻지 않는다.
     later = pipeline.run(request(FULL + ". 깔끔한 글로", document=DOCUMENT))
     assert later.status == "completed"
     meaning = by_slot(later)["표현:깔끔하게"]
-    assert (meaning.action, meaning.value) == (Action.INFER, "군더더기 없이")
+    assert (meaning.action, meaning.value) == (Action.INFER, "꾸밈말과 빈말을 빼서")
     # 저장하겠다고 하지 않았으므로 다른 대화에서는 다시 묻는다.
     other = pipeline.run(request(FULL + ". 깔끔한 글로", document=DOCUMENT, conversation_id="c2"))
     assert "표현:깔끔하게" in [q.slot for q in other.questions]
@@ -117,7 +117,7 @@ def test_unconfirmed_memory_is_only_a_candidate(pipeline, store):
             user_id="u1",
             kind=MemoryKind.HABIT,
             slot="표현:깔끔하게",
-            value="문장을 짧게",
+            value="긴 문장을 나눠서",
             source_text="문장을 짧게 해 줘",
             expression="깔끔하게",
             user_confirmed=False,
@@ -125,7 +125,7 @@ def test_unconfirmed_memory_is_only_a_candidate(pipeline, store):
     )
     pending = pipeline.run(request("깔끔하게 고쳐줘", document=DOCUMENT))
     question = next(q for q in pending.questions if q.expression)
-    assert question.options[0] == "문장을 짧게"
+    assert question.options[0] == "긴 문장을 나눠서"
 
 
 def test_document_is_included_and_its_tone_inferred(pipeline):
@@ -166,7 +166,7 @@ def test_document_and_instruction_in_one_prompt(pipeline):
     assert pending.request.document == DOCUMENT
     assert pending.request.instruction == "이 보고서 좀 자연스럽게 다듬어 줘"
 
-    done = answer(pipeline, pending, "번역투와 어색한 표현 없이")
+    done = answer(pipeline, pending, "번역투를 고쳐서")
     decisions = by_slot(done)
     assert decisions["말투"].value == "~다 체"
     assert decisions["말투"].evidence[0].source is EvidenceSource.DOCUMENT
@@ -207,14 +207,14 @@ def test_tone_of_document_is_not_the_target_tone(pipeline):
 
 def test_expression_then_scope_are_learned_one_by_one(pipeline):
     text = f"{DOCUMENT}\n\n이 보고서 자연스럽게 다듬어 줘"
-    answer(pipeline, pipeline.run(request(text)), "번역투와 어색한 표현 없이")
+    answer(pipeline, pipeline.run(request(text)), "번역투를 고쳐서")
     second = pipeline.run(request(text))
     assert [q.slot for q in second.questions] == ["수정 범위"]
     answer(pipeline, second, "문단 구성까지")
     third = pipeline.run(request(text))
     assert third.status == "completed"
     assert by_slot(third)["수정 범위"].value == "문단 구성까지"
-    assert third.revised_instruction == "이 보고서 번역투와 어색한 표현 없이 다듬어 줘"
+    assert third.revised_instruction == "이 보고서 번역투를 고쳐서 다듬어 줘"
 
 
 def test_expression_outside_dictionary_is_asked_openly_and_remembered(pipeline):
@@ -247,8 +247,8 @@ MAIL = "안녕하세요. 과제를 못 냈어요.\n\n이번 주 금요일까지 
     [
         ("맞춤법만 고쳐줘", None, {"말투"}),  # 문장 끝을 통일하면 표현까지 바뀐다
         ("예의 있게 고쳐줘", "높임 표현을 맞춰서", {"말투"}),
-        ("깔끔하게 고쳐줘", "군더더기 없이", {"분량"}),
-        ("자연스럽게 고쳐줘", "번역투와 어색한 표현 없이", set()),
+        ("깔끔하게 고쳐줘", "꾸밈말과 빈말을 빼서", {"분량"}),
+        ("자연스럽게 고쳐줘", "번역투를 고쳐서", set()),
     ],
 )
 def test_guesses_against_the_request_are_dropped(pipeline, instruction, meaning, dropped):
@@ -256,3 +256,14 @@ def test_guesses_against_the_request_are_dropped(pipeline, instruction, meaning,
     if meaning:
         result = answer(pipeline, result, meaning)
     assert {"말투", "분량"} - by_slot(result).keys() == dropped
+
+
+def test_form_expression_offers_the_document_form(pipeline):
+    """글 종류를 알면 "무난하게"의 기본 양식 후보 대신 그 글의 양식을 보여 준다."""
+    pending = pipeline.run(request("이 공지문 무난하게 고쳐줘", document=DOCUMENT))
+    question = next(q for q in pending.questions if q.expression == "무난하게")
+    assert "공지 양식에 맞춰서" in question.options
+    assert "글 종류의 기본 양식대로" not in question.options
+    done = pipeline.resume(pending, Answer(slot=question.slot, value="공지 양식에 맞춰서"))
+    assert done.revised_instruction == "이 공지문 공지 양식에 맞춰서 고쳐줘"
+    assert "제목, 알리는 내용 한 문장, 일시" in done.prompt

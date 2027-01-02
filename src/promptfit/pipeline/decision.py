@@ -85,7 +85,9 @@ def decide(
 
     expression_of = {expression_slot(e): e for e in expressions}
     questions = tuple(
-        _question(unknown[s], expression_of.get(s), interview.get(s), specs.get(s), has_document)
+        _question(
+            unknown[s], expression_of.get(s), interview.get(s), specs.get(s), has_document, document_type
+        )
         for s in asked
     )
     questions = tuple(
@@ -168,11 +170,11 @@ def _question(
     interview: DocumentQuestion | None,
     spec: SlotSpec | None,
     has_document: bool,
+    document_type: str | None = None,
 ) -> Question:
     example, multiline = None, False
     if expression is not None:
-        known = catalog.ambiguous_expressions().get(expression)
-        options = known.meanings if known else ()
+        options = catalog.expression_options(expression, document_type)
         if not has_document:
             options = tuple(o for o in options if "원문" not in o)
         text = f'"{expression}"의 뜻을 {"골라" if options else "구체적으로 적어"} 주세요.'

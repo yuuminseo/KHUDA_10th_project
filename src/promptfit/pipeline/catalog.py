@@ -116,6 +116,14 @@ class AmbiguousExpression(_Resource):
     expression: str = Field(alias="표현")
     variants: tuple[str, ...] = Field(alias="변형", default=())
     meanings: tuple[str, ...] = Field(alias="의미_후보", min_length=2)
+    form: bool = Field(alias="형식", default=False)  # 글의 양식을 말하는 표현. 글 종류를 알면 양식 후보를 더한다.
+
+
+class MeaningSlot(_Resource):
+    """뜻이 길이, 구조, 말투 조건의 값 하나와 같다. 예: 해요체로 -> 말투 "~해요 체"."""
+
+    slot: str = Field(alias="조건")
+    value: str = Field(alias="값")
 
 
 class ConditionRule(_Resource):
@@ -160,6 +168,35 @@ def document_types() -> dict[str, tuple[str, ...]]:
 def ambiguous_expressions() -> dict[str, AmbiguousExpression]:
     items = TypeAdapter(list[AmbiguousExpression]).validate_json(_read("lexicon/ambiguous.json"))
     return {item.expression: item for item in items}
+
+
+GENERIC_FORM = "글 종류의 기본 양식대로"  # 글 종류를 알면 document_forms()의 후보로 바꾼다.
+
+
+@cache
+def document_forms() -> dict[str, tuple[str, ...]]:
+    """글 종류 -> 그 글의 양식을 따르라는 선택지. 지침은 directives()["표현"]에 있다."""
+    return TypeAdapter(dict[str, tuple[str, ...]]).validate_json(_read("lexicon/document_forms.json"))
+
+
+@cache
+def meaning_slots() -> dict[str, MeaningSlot]:
+    """뜻 -> 같은 값을 가진 조건. 지금은 표시만 하고 조건을 채우지 않는다."""
+    return TypeAdapter(dict[str, MeaningSlot]).validate_json(_read("lexicon/meaning_slots.json"))
+
+
+def expression_options(expression: str, document_type: str | None = None) -> tuple[str, ...]:
+    """모호한 표현의 선택지. 양식에 관한 표현이고 글 종류를 알면 그 글의 양식 후보를 붙인다."""
+    known = ambiguous_expressions().get(expression)
+    if known is None:
+        return ()
+    forms = document_forms().get(document_type or "", ()) if known.form else ()
+    if not forms:
+        return known.meanings
+    if GENERIC_FORM in known.meanings:
+        at = known.meanings.index(GENERIC_FORM)
+        return (*known.meanings[:at], *forms, *known.meanings[at + 1 :])
+    return (*known.meanings, *forms)
 
 
 @cache

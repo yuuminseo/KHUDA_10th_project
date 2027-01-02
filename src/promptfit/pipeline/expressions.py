@@ -75,16 +75,24 @@ def find_expressions(instruction: str) -> tuple[Found, ...]:
 
 
 def revise(instruction: str, meanings: Mapping[str, str]) -> str:
-    """뜻이 정해진 표현만 고친다. 예: 자연스럽게 다듬어 줘 -> 번역투와 어색한 표현 없이 다듬어 줘"""
+    """뜻이 정해진 표현만 고친다. 예: 자연스럽게 다듬어 줘 -> 번역투를 고쳐서 다듬어 줘"""
     for found in reversed(find_expressions(instruction)):
         if meaning := meanings.get(found.expression):
-            spec = catalog.ambiguous_expressions().get(found.expression)
-            if spec and meaning in spec.meanings and _BEFORE_VERB.search(found.text):
+            if _is_choice(found.expression, meaning) and _BEFORE_VERB.search(found.text):
                 new = meaning if _READY_FOR_VERB.search(meaning) else f"{meaning}해서"
             else:
                 new = f"{found.text}({meaning})"
             instruction = instruction[: found.start] + new + instruction[found.end :]
     return instruction
+
+
+def _is_choice(expression: str, meaning: str) -> bool:
+    """사전의 선택지인지. 사용자가 직접 쓴 뜻은 표현 뒤에 괄호로 붙인다."""
+    spec = catalog.ambiguous_expressions().get(expression)
+    if spec is None:
+        return False
+    forms = {form for forms in catalog.document_forms().values() for form in forms}
+    return meaning in spec.meanings or (spec.form and meaning in forms)
 
 
 @cache
