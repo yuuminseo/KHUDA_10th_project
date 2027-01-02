@@ -5,9 +5,11 @@
 
 import argparse
 import json
+import os
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
 
@@ -28,6 +30,7 @@ from .pipeline.splitting import split_prompt
 HOST = "127.0.0.1"
 PORT = 8765
 MAX_BODY = 2_000_000
+MAX_LOG = 1_000_000
 PATHS = ("/split", "/run", "/choose", "/resume", "/template", "/check", "/check/sentence")
 # 크롬은 확장 프로그램의 요청이 30초를 넘으면 끊는다. 한 요청에서 LLM을 여러 번 불러도 모두 합쳐
 # 이 시간을 넘지 않게 하고, 넘으면 사전과 규칙만으로 만든 결과를 돌려준다.
@@ -189,11 +192,21 @@ def _warm_up(model: str) -> None:
         print("로컬 LLM에 연결하지 못했습니다. Ollama를 켜기 전까지는 사전만 사용합니다.")
 
 
+def _log_to_file() -> None:
+    """창 없이(pythonw) 켜면 출력할 곳이 없어 오류가 나므로 파일에 남긴다."""
+    path = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "PromptFit" / "server.log"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode = "a" if path.exists() and path.stat().st_size < MAX_LOG else "w"
+    sys.stdout = sys.stderr = path.open(mode, encoding="utf-8", buffering=1)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m promptfit.server", description=__doc__)
     parser.add_argument("--llm", default=DEFAULT_MODEL, metavar="모델", help="Ollama 모델 이름")
     args = parser.parse_args()
-    if not sys.stdout.isatty():
+    if sys.stdout is None:
+        _log_to_file()
+    elif not sys.stdout.isatty():
         sys.stdout.reconfigure(encoding="utf-8")
     try:
         server = PromptServer(model=args.llm)

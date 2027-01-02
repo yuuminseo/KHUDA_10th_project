@@ -20,6 +20,8 @@ AI 사이트 입력창 ─ 확장 프로그램(app/extension) ─ 로컬 서버(
    uv run python -m promptfit.server
    ```
 
+   매번 켜기 번거로우면 아래의 [서버를 항상 켜 두기](#서버를-항상-켜-두기-윈도우)를 따릅니다.
+
 2. AI 사이트를 열고(열려 있었다면 새로고침) 입력창에 글을 씁니다.
 
    | 기능 | 쓰는 것 | 예시 |
@@ -92,6 +94,23 @@ Claude는 사진이나 세밀한 그림을 만들지 못합니다. Claude에서 
 원본이 1,000자를 넘으면 문장마다 관련 있는 부분만 골라 읽히며, 한 문장에 8초쯤 걸립니다. 로컬 LLM은 작은 모델이라 멀쩡한 문장을 의심하기도 하고, 맞는 말과 지어낸 말이 섞인 긴 문장은 놓치기도 합니다. 결과는 "확인해 볼 곳"으로만 봅니다.
 
 로컬 LLM의 판단, 보충, 뜻 확인을 쓰려면 Ollama가 켜져 있어야 합니다. 꺼져 있으면 사전과 규칙만 사용합니다.
+
+## 서버를 항상 켜 두기 (윈도우)
+
+프로젝트 폴더의 PowerShell에서 한 번 실행하면, 로그인할 때마다 서버가 창 없이 켜집니다.
+
+```powershell
+$link = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetFolderPath('Startup'))\PromptFit.lnk")
+$link.TargetPath = "$PWD\.venv\Scripts\pythonw.exe"
+$link.Arguments = "-m promptfit.server"
+$link.WorkingDirectory = "$PWD"
+$link.Save()
+```
+
+- **바로 켜기:** `Win + R`에 `shell:startup`을 입력해 폴더를 열고 **PromptFit**을 더블클릭합니다.
+- **끄기:** 작업 관리자의 **세부 정보**에서 `pythonw.exe`를 끝냅니다. 코드를 고친 뒤에는 껐다가 다시 켜야 반영됩니다.
+- **그만두기:** 같은 폴더에서 **PromptFit** 바로 가기를 지웁니다.
+- **기록:** `%LOCALAPPDATA%\PromptFit\server.log`에 남습니다.
 
 ## 파일
 

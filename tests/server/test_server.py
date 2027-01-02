@@ -1,4 +1,5 @@
 import json
+import sys
 import threading
 import urllib.error
 import urllib.request
@@ -6,6 +7,7 @@ import urllib.request
 import pytest
 
 from promptfit.pipeline.judge import JudgeUnavailable
+from promptfit import server as server_module
 from promptfit.server import PromptServer
 
 EXTENSION = "chrome-extension://abcdefghijklmnop"
@@ -131,3 +133,21 @@ def test_save_then_choose_a_template(server):
     declined = call(server, "/choose", {**chosen, "template_id": None})[1]
     assert declined["status"] in ("needs_answer", "completed") and declined.get("template") is None
     assert call(server, "/choose", {**chosen, "template_id": "x"})[0] == 400
+
+
+def test_messages_go_to_a_file_without_a_window(monkeypatch, tmp_path):
+    """pythonw로 켜면 sys.stdout과 sys.stderr가 None이다."""
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", ["promptfit.server"])
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+
+    def port_in_use(**kwargs):
+        print("준비", file=sys.stderr)
+        raise OSError
+
+    monkeypatch.setattr(server_module, "PromptServer", port_in_use)
+    with pytest.raises(SystemExit):
+        server_module.main()
+    sys.stdout.close()
+    assert "준비" in (tmp_path / "PromptFit" / "server.log").read_text(encoding="utf-8")
